@@ -12,3 +12,7 @@ __pycache__/
 /灯都古镇.blend
 data/古镇镇标准地图.jpg
 灯都古镇.html
+dist/online.html
+dist/media/
+docs/media/
+docs/preview.jpg

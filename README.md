@@ -81,12 +81,13 @@ npm run web
 npm start
 ```
 
-- `npm run release` 更新 `docs/`，并在项目上一级目录生成「灯都古镇-V1.3-发布包.zip」。解压外层包，将 `index.html` 和 `guzhen-data.zip` 一起放在静态站点根目录。页面右上角的信息按钮内提供数据、来源说明和许可下载。仅离线浏览可直接用单页版。
+- `npm run release` 更新 `docs/`，并在项目上一级目录生成「灯都古镇-V1.3-发布包.zip」。解压外层包，将 `index.html`、`guzhen-data.zip` 和 `media` 目录一起放在静态站点根目录。页面右上角的信息按钮内提供数据、来源说明和许可下载。仅离线浏览可直接用单页版。
 - 街区布置使用 [blocks.json](data/blocks.json)。若修改了建筑轮廓或道路，可安装 Shapely 2.1 或更新版本后执行 `python3 src/blocks.py` 重新选址，再按顺序运行 `python3 src/estates.py`、`python3 src/dwellings.py` 和网页构建。
 - Python 依赖分两份：`python3 -m pip install -r requirements.txt` 只装校验脚本需要的 Shapely；重做数据预处理再装 `requirements-data.txt`。安装后运行 `python3 src/lane_obstacles.py` 和 `python3 src/check_lanes.py` 可检查估绘支路，CI 也会运行这两步。
+- `npm run release` 之后运行 `npm run smoke`，会用本机 Chrome 以软件渲染打开在线版和离线版，检查三维场景、地标搜索和历年卫星图能否加载，截图写到 work 目录。CI 每次也会运行。
 - `npm test` 检查每档影像、地标、路网、住宅、商业和几何坐标，并验证年序回到 2026 后的网格规模。
 - `src/history.js` 装配分年图层，`data/history` 存放时间索引、影像和波段来源。一般构建可直接使用预处理结果。重做遥感分类需按[数据说明](SOURCES.md#分期与图源)准备工作目录后运行 `python3 src/epochs.py`。
-- `npm run web` 只刷新浏览版及 dist/index.html。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
+- `npm run web` 只刷新浏览版：dist/index.html 是内嵌全部图片的离线单页；dist/online.html 是在线版，备用图和七期卫星图放在 dist/media，用到时才下载，首次打开约 3.6 MB（离线版约 7.5 MB）。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
 - 如需同步生成 Blender 工程，先运行 `npm run build` 生成 GLB，使用独立 Python 3.11 环境安装 `bpy==4.5.17`，再运行 `python src/blender.py`。Blender 工程和预览图是独立文件，修改网页后需按需重新导出。
 - `data/places.json` 存放补充地名、来源与定位范围。`src/centres.js` 定义时代广场、银泉广场和华丰汇。`src/homes.js` 生成新增住宅，`src/traffic.js`、`src/streets.js` 和 `src/glazing.js` 分别控制车流、路面设施和玻璃与招牌。
 - `src/places.js` 定义其余地标体块、屋顶和灯带，`src/model.js` 生成普通建筑和分层网格，`src/viewer.js` 控制镜头、地标、日夜与漫游，`src/template.html` 管理交互布局。

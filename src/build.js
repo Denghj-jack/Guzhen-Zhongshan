@@ -154,10 +154,16 @@ if(existsSync('src/viewer.js')&&existsSync('src/template.html')){
     .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
   const template=read('src/template.html').replace('<!--DATA_LICENSE-->',()=>notices)
   let payload='const PACK="'+gzipSync(input,{level:9}).toString('base64')+'";const TX='+JSON.stringify(Object.fromEntries(Object.entries(textures).map(([k,v])=>[k,'data:image/png;base64,'+v.toString('base64')])))+';'
-  payload+='const STILLS='+JSON.stringify([1,2,3].map(i=>'data:image/jpeg;base64,'+readFileSync('data/备用视图/'+i+'.jpg').toString('base64')))+';'
-  payload+='const ARCHIVE='+JSON.stringify(years.map(y=>'data:image/webp;base64,'+readFileSync('data/history/'+y+'.webp').toString('base64')))+';'
-  const html=template.replace('/*BUNDLE*/',()=>payload+outputFiles[0].text.replace(/<\/script/ig,'<\\/script'))
+  // Backup renders and satellite images: inlined for the offline page, separate
+  // files for the online page so that the browser fetches them only when shown.
+  const stills=[1,2,3].map(i=>['data/备用视图/'+i+'.jpg','media/still-'+i+'.jpg','image/jpeg'])
+  const archive=years.map(y=>['data/history/'+y+'.webp','media/'+y+'.webp','image/webp'])
+  const inline=list=>JSON.stringify(list.map(([file,,type])=>'data:'+type+';base64,'+readFileSync(file).toString('base64')))
+  const linked=list=>JSON.stringify(list.map(([,url])=>url))
+  const page=(stillList,archiveList)=>template.replace('/*BUNDLE*/',()=>payload+'const STILLS='+stillList+';const ARCHIVE='+archiveList+';'+outputFiles[0].text.replace(/<\/script/ig,'<\\/script'))
+  const html=page(inline(stills),inline(archive)),online=page(linked(stills),linked(archive))
   writeFileSync('灯都古镇.html',html)
-  mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html',html)
-  console.log('HTML',Buffer.byteLength(html))
+  mkdirSync('dist/media',{recursive:true});writeFileSync('dist/index.html',html);writeFileSync('dist/online.html',online)
+  for(const [file,url] of stills.concat(archive))writeFileSync('dist/'+url,readFileSync(file))
+  console.log('HTML',Buffer.byteLength(html),'online',Buffer.byteLength(online))
 }

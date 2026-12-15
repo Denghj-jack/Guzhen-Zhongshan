@@ -33,6 +33,7 @@ npm ci
 npm test
 npm run release
 python3 src/check_release.py
+npm run smoke
 python3 -m pip install -r requirements.txt
 python3 src/lane_obstacles.py
 python3 src/check_lanes.py

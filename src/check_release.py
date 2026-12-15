@@ -22,6 +22,17 @@ for text in (page, offline):
     if not scene["build"] or not scene["timeline"]["frames"]:
         raise ValueError("Missing buildings or historical layers")
 
+# The offline page carries every image inline; the online page links to media/.
+for name in ("STILLS", "ARCHIVE"):
+    if re.search(rf'const {name}=\["(?!data:)', offline):
+        raise ValueError(f"Offline page must embed {name}")
+    linked = re.search(rf'const {name}=(\[[^\]]*\])', page)
+    if not linked:
+        raise ValueError(f"Missing {name} in online page")
+    for url in json.loads(linked[1]):
+        if url.startswith("data:") or not (site / url).is_file():
+            raise ValueError(f"Missing published image {url}")
+
 if "<!--RELEASE_DATA-->" in page:
     raise ValueError("Missing published download links")
 for link in ('href="guzhen-data.zip"', '/discussions"', '/CONTRIBUTORS.md"', 'id="contributors"'):
