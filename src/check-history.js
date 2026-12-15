@@ -13,6 +13,7 @@ import {bays,catalog,fronts,origin} from './showrooms.js'
 import {estateIDs,residences} from './estates.js'
 import {homeYears} from './homes.js'
 import {districtHomes,workshops,replacements} from './districts.js'
+import {buildPlaces,isPresent,displayName,contains,STREET_VIEW} from './catalog.js'
 const read=path=>JSON.parse(readFileSync(path,'utf8'))
 const raw=read('data/model.json'),timeline=read('data/history/timeline.json')
 raw.timeline=timeline
@@ -73,6 +74,25 @@ test('海洲、曹步地名与补绘住宅',()=>{
   for(const id of replacements.keys())assert(raw.build[id]&&!raw.blocks.fronts[id]&&!estateIDs.has(id))
   assert.equal(homeYears['富都花园'],2015)
   assert(viewpoints.some(v=>v[0]==='fudu'&&v[1]==='富都花园'))
+})
+
+test('搜索地点目录',()=>{
+  const town=townAt(raw,2026),old=townAt(raw,2000)
+  const {points,streets,allPoints,streetView}=buildPlaces(town,read('data/places.json'),read('data/district-places.json'))
+  assert.equal(streetView.name,STREET_VIEW)
+  assert.equal(allPoints.length,points.length+streets.length)
+  assert(points.length>100&&streets.length>0)
+  points.forEach((p,i)=>{
+    assert.equal(p.i,i,p.name)
+    assert([p.x,p.z,p.h,p.dist,p.yaw,p.elev,p.ty].every(Number.isFinite),p.name)
+    assert(p.name&&p.short&&p.category&&typeof p.info==='string',p.name)
+  })
+  assert(allPoints.every(p=>isPresent(p,town)||p.first>2026),'Every place is listed in 2026')
+  assert(isPresent(points.find(p=>p.name==='海洲片区'),old))
+  assert(!isPresent(streetView,old))
+  assert.equal(displayName(points.find(p=>p.name==='苏炳添体育馆'),old),'古镇体育馆')
+  assert.equal(displayName(points.find(p=>p.name==='苏炳添体育馆'),town),'苏炳添体育馆')
+  assert(contains([0,0,10,0,10,10,0,10],5,5)&&!contains([0,0,10,0,10,10,0,10],15,5))
 })
 
 // 2026 年先后检查两次：第二次模拟从其他年份切回，网格规模必须一致。

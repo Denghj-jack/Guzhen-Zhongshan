@@ -90,7 +90,7 @@ npm start
 - `npm run web` 只刷新浏览版：dist/index.html 是内嵌全部图片的离线单页；dist/online.html 是在线版，备用图和七期卫星图放在 dist/media，用到时才下载，首次打开约 3.6 MB（离线版约 7.5 MB）。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
 - 如需同步生成 Blender 工程，先运行 `npm run build` 生成 GLB，使用独立 Python 3.11 环境安装 `bpy==4.5.17`，再运行 `python src/blender.py`。Blender 工程和预览图是独立文件，修改网页后需按需重新导出。
 - `data/places.json` 存放补充地名、来源与定位范围。`src/centres.js` 定义时代广场、银泉广场和华丰汇。`src/homes.js` 生成新增住宅，`src/traffic.js`、`src/streets.js` 和 `src/glazing.js` 分别控制车流、路面设施和玻璃与招牌。
-- `src/places.js` 定义其余地标体块、屋顶和灯带，`src/model.js` 生成普通建筑和分层网格，`src/viewer.js` 控制镜头、地标、日夜与漫游，`src/template.html` 管理交互布局。
+- `src/places.js` 定义其余地标体块、屋顶和灯带，`src/model.js` 生成普通建筑和分层网格，`src/viewer.js` 控制镜头、日夜、漫游与交互，`src/catalog.js` 汇总可搜索的地标、地点和道路并处理分年显示与旧名，`src/sky.js`、`src/train.js` 分别绘制天空和城际列车，`src/comparisons.js` 存放「看变化」的对比点，`src/template.html` 管理交互布局。
 - `data/model.json` 是可直接构建的米制场景数据。经纬度换算为 X = (经度 − 113.185) × 102800，Z = (22.620 − 纬度) × 110750。经纬度版图层及估高另存于 data。
 - `src/prepare.py` 记录最初的地图预处理方法。它依赖独立的本地原始切片（work 目录下的 town.osm、south.osm、cmab.geojson、overture.geojson、esa.tif）和 numpy、shapely、rasterio。仓库已含预处理成果，日常构建无需这一步。
 

@@ -17,7 +17,7 @@
 | 要改的内容 | 从哪里开始 |
 | --- | --- |
 | 估绘支路、几何检查与路段编号 | [识别说明](data/lane-notes.md)、[筛选脚本](src/lanes.py)、[检验脚本](src/check_lanes.py) |
-| 地名、分类、位置和旧名搜索 | [地点表](data/places.json) 和 [搜索逻辑](src/viewer.js) |
+| 地名、分类、位置和旧名搜索 | [地点表](data/places.json) 和 [地点目录](src/catalog.js) 和 [搜索逻辑](src/viewer.js) |
 | 首次显示的年份 | [地标分期表](data/landmark-years.json) 和 [分期依据](data/landmark-notes.md) |
 | 灯都华庭等小区的楼位和外观 | [布置脚本](src/estates.py) 和 [建筑模型](src/estates.js) |
 | 其他楼盘、普通民居和街景视角 | [楼盘](src/homes.js)、[民居](src/dwellings.js)、[视角](src/street-view.js) |

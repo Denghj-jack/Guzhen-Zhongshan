@@ -11,19 +11,21 @@ import {crown} from './diamond.js'
 import {createTraffic} from './traffic.js'
 import {streetLights} from './streets.js'
 import {glazing,signs} from './glazing.js'
-import {housing,homeYears} from './homes.js'
-import {townAt,years,firstYear,dates} from './history.js'
-import {shops} from './retail.js'
+import {housing} from './homes.js'
+import {townAt,years,dates} from './history.js'
 import basePlaces from '../data/places.json'
 import districtPlaces from '../data/district-places.json'
-import {districtHomes,workshops,replacements} from './districts.js'
+import {replacements} from './districts.js'
 import * as T from 'three'
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js'
 import {gunzipSync,strFromU8} from 'fflate'
 import {makeModel,Mesh} from './model.js'
+import {icon} from './icons.js'
+import {skyDome,lightPoolCanvas} from './sky.js'
+import {buildPlaces,contains,districtNames,isPresent as present,displayName as placeName} from './catalog.js'
+import {railTrain} from './train.js'
+import {stops} from './comparisons.js'
 const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round}=Math
-const icons={cube:'M12 2 2 7.5v10L12 23l10-5.5v-10L12 2M2 7.5l10 5.4 10-5.4M12 13v10M7 5l10 5.4',sun:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 0-10 0 5 5 0 1 0 10 0',moon:'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',extent:'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 9h8v6H8Z',map:'M2 5l6-2 8 3 6-2v15l-6 2-8-3-6 2zM8 3v15m8-12v15',info:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M12 11v5m0-9v.6',search:'M17 10a7 7 0 1 0-14 0 7 7 0 1 0 14 0M15 15l6 6',plus:'M12 4v16M4 12h16',minus:'M4 12h16',pin:'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',play:'M6 4 20 12 6 20Z',stop:'M6 5h12v14H6Z',screen:'M9 3H3v6m18 0V3h-6M3 15v6h6m6 0h6v-6',x:'M5 5 19 19M5 19 19 5'}
-const icon=(key,size=17)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(['stop','play'].includes(key)?'currentColor':'none')+'" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"><path d="'+icons[key]+'"/></svg>'
 document.querySelectorAll('i[data-ic]').forEach(el=>el.outerHTML=icon(el.dataset.ic))
 const source=JSON.parse(strFromU8(gunzipSync(Uint8Array.from(atob(PACK),c=>c.charCodeAt(0)))))
 let d=townAt(source,2026)
@@ -98,41 +100,9 @@ function mat(k){
   return materials[k]=material
 }
 const bg=new T.Color(),haze=new T.Color()
-const dome=new T.Mesh(new T.SphereGeometry(9000,24,12),new T.ShaderMaterial({
-  uniforms:{zenith:{value:bg},horizon:{value:new T.Color()}},side:T.BackSide,depthWrite:false,
-  vertexShader:`varying vec3 dir;
-    void main(){dir=position;gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position.z=gl_Position.w;}`,
-  fragmentShader:`varying vec3 dir;uniform vec3 horizon,zenith;
-    float noiseSky(vec2 p){
-      vec2 grid=floor(p),s=fract(p);
-      s=s*s*(3.-2.*s);
-      float n=dot(grid,vec2(1.,113.));
-      vec4 values=fract(sin(n+vec4(0.,1.,113.,114.))*7344.67);
-      return mix(mix(values.x,values.y,s.x),mix(values.z,values.w,s.x),s.y);
-    }
-    void main(){
-      vec3 ray=normalize(dir);
-      float altitude=ray.y;
-      vec3 tint=mix(horizon,zenith,smoothstep(-.07,.62,altitude));
-      if(altitude>.0){
-        vec2 p=ray.xz*vec2(1.8,2.5)/(altitude+.09);
-        float field=.52*noiseSky(p)+.26*noiseSky(p*2.35)
-                    +.14*noiseSky(p*5.2)+.08*noiseSky(p*11.);
-        float haze=smoothstep(.39,.77,field)*smoothstep(.035,.28,altitude);
-        tint=mix(tint,horizon,haze*.56);
-      }
-      gl_FragColor=vec4(tint,1.);
-      #include <colorspace_fragment>
-    }`
-}))
-dome.frustumCulled=false;dome.renderOrder=50;scene.add(dome)
+const dome=skyDome(bg);scene.add(dome)
 scene.background=bg;scene.fog=new T.Fog(0xd8e7ea,2700,8200)
-// Low-intensity pools along mapped primary roads, omitted from the static mesh.
-const lightCanvas=document.createElement('canvas')
-lightCanvas.width=lightCanvas.height=64
-const lightCtx=lightCanvas.getContext('2d'),grad=lightCtx.createRadialGradient(32,32,0,32,32,32)
-for(const [stop,color] of [[0,'#ffffee'],[.13,'#ffe5ad'],[.38,'#ffb55688'],[.68,'#ff9d4522'],[1,'#ff923100']])grad.addColorStop(stop,color)
-lightCtx.fillStyle=grad;lightCtx.fillRect(0,0,64,64)
+const lightCanvas=lightPoolCanvas()
 const reflect=canalReflection(r,scene,cam,sun,sky,dome,mobile)
 const city=new T.Group()
 scene.add(city)
@@ -208,100 +178,8 @@ function lighting(b){
   needs=true;updateMini()
 }
 $('day').onclick=()=>lighting(false);$('night').onclick=()=>lighting(true)
-// Reference points use the same projector as the map mesh.
-let points=[
- ['利和中心','利和中心',735,-.68,.36,136,'305 米的玻璃主塔，南侧是万腾灯博，东侧为幸福华庭。'],
- ['华艺广场','华艺广场',680,.96,.47,76,'中兴大道与岐江公路交会处，裙楼用弧形转角和屋顶花园表现。主楼高度为近似值。'],
- ['星光联盟','星光联盟',620,-.74,.58,24,'中兴大道沿线的大型灯饰卖场。浅色竖向立面围合中央采光顶。'],
- ['灯都生态湿地公园','湿地公园',1180,.46,.73,0,'水面、岛屿和步道按公开地图建模，树木为示意布置。',[902,-48,3]],
- ['灯都古镇会议展览中心','会展中心',620,-.92,.59,10,'灯博会主会场。三跨展厅及弧形门厅按公开照片简化。'],
- ['古镇站','古镇站',560,.27,.5,12,'广珠城际江门支线的高架车站。列车动画仅作演示。'],
- ['古镇灯饰大厦','灯饰大厦',480,-.11,.48,40,'与星光联盟相邻的双塔建筑，位于古镇镇政府北面。'],
- ['苏炳添体育馆','苏炳添体育馆',420,.26,.65,15,'沿镇中心公共空间布置，采用椭圆形穹顶表现。'],
- ['大信新都汇','大信新都汇',734,.06,.66,12,'沿新兴大道向西南看，过长安路口就是富都花园。商场北侧隔街还有两片住宅。'],
- ['海洲片区','海洲',2150,-.28,.84,0,'从海洲市场看向北面的沿河村落，南面是东岸西路。点搜索框里的「海洲」浏览更多地点。',[-992,-5120,15]],
- ['外海大桥','外海大桥',1580,-.69,.76,0,'西江上的公路桥。模型在古镇镇界处截断。',[-1758,2162,4]],
- ['古镇镇政府','古镇镇政府',480,.73,.58,10,'古镇镇中心，附近有灯饰大厦与人民广场。'],
- ['光立方','光立方',520,-.63,.59,13,'与苏炳添体育馆相邻的灯饰商业建筑。'],
- ['万腾灯博','万腾灯博',860,-.47,.54,23,'位于利和中心塔楼南侧，毗邻古镇站。点「全镇街景」中的「城南」可看临街入口。'],
- ['利和幸福华庭','幸福华庭',885,.12,.34,65,'两排住宅按公开楼盘资料估建，楼位和南排逐栋高度有误差。',[1650,1900,155]],
- ['时代广场','时代广场',254,-2.56,.24,44,'街角拱门上方的塔冠托着一颗切面钻石。钻石尺寸和配色为估绘。',[crown.x,crown.z,d.landmarks['时代广场'][2]+crown.rise]],
- ['银泉广场','银泉广场',310,2.41,.38,45,'银泉酒店所在的商业楼，金色塔尖与时代广场隔街相望。塔楼高度为估算。',[-582,383,106]],
- ['华丰汇','华丰汇',375,-.16,.39,45,'中山华丰汇购物中心。斜向塔楼落在商业裙楼东侧，西侧设有大面积采光顶。楼高为估算。',[-266,1309,108]],
- ['利和北楼','利和北楼',310,2.51,.42,53,'利和中心东侧的北楼，名称按模型方位标示。'],
- ['利和南楼','利和南楼',310,.41,.39,53,'利和中心东侧的南楼，名称按模型方位标示。'],
- ['中兴大道街景','街景',103,-.092,.116,3.6,'沿中兴大道看车流，左侧为世贸新天地一带，右侧为星光联盟。切换夜景可看车灯。',[-46.5,86,1]],
- ['曹步片区','曹步',2460,.34,.77,0,'从曹一、曹二到曹三，可看大信新都汇附近的住宅和沿路厂房。点搜索框里的「曹步」浏览更多地点。',[1038,-1580,21]]
-].map(([name,short,dist,yaw,elev,ty,info,xyz],i)=>{
-  const [x,z,h]=xyz||d.landmarks[name]
-  return {name,short,dist,yaw,elev,ty,info,x,z,h:name==='华艺广场'?198:h,i}
-})
-const categories={商场:['时代广场','银泉广场','华丰汇','利和中心','星光联盟','华艺广场','光立方','万腾灯博','大信新都汇'],楼盘:['利和幸福华庭'],办公:['利和北楼','利和南楼','古镇灯饰大厦','古镇镇政府']}
-const aliases={'时代广场':'灯都时代广场 钻戒 钻石','星光联盟':'星光联盟全球品牌灯饰中心','华丰汇':'中山华丰汇购物中心','利和中心':'中山利和威斯汀酒店','利和幸福华庭':'利和·幸福华庭','万腾灯博':'利和灯博中心 利和灯博 万腾灯博中心','中兴大道街景':'全镇街景 逛古镇 街上 车辆 汽车 车流'}
-for(const p of points){
-  p.category=Object.keys(categories).find(k=>categories[k].includes(p.name))||'地标'
-  p.alias=aliases[p.name]||''
-}
-function contains(a,x,z){
-  let inside=false
-  for(let j=a.length-2,i=0;i<a.length;j=i,i+=2){
-    if((a[i+1]>z)!==(a[j+1]>z)&&x<(a[j]-a[i])*(z-a[i+1])/(a[j+1]-a[i+1])+a[i])inside=!inside
-  }
-  return inside
-}
-
-const districtNames={
-  '海洲':['海洲片区','海都广场','海洲市场','海洲健身广场','海洲医院','万科城','魏氏宗祠','欧氏宗祠','水月宫'],
-  '曹步':['曹步片区','大信新都汇','中山古镇雅居乐花园','中山市曹步初级中学','曹三学校','曹一小学','曹一公园','首龙新村']
-}
-const locations=[
-  ...basePlaces,
-  ...districtHomes.map(({name,place,district,first})=>({
-    name,category:'街区',note:'按影像估绘的住宅，名称表示方位。',...place,district,first
-  })),
-  ...workshops.filter(s=>s.name!=='海洲 · 北海工业区').map(({name,first,buildings})=>{
-    const mean=k=>buildings.reduce((sum,b)=>sum+b[k],0)/buildings.length
-    const x=mean(0),z=mean(1)
-    const radius=Math.max(...buildings.map(([u,v,w,h])=>Math.hypot(x-u,z-v)+Math.hypot(w,h)/2))
-    return {name,x,z,first,category:'厂区',district:name.startsWith('海洲')?'海洲':'曹步',
-      h:Math.max(...buildings.map(b=>b[5])),dist:Math.max(320,radius*3.1),
-      note:'按屋顶轮廓和方向补绘的厂房。名称用于方位识别，屋高与外观为估计。'}
-  }),
-  ...districtPlaces
-]
-for(const name of Object.keys(housing))if(!locations.some(p=>p.name===name))locations.push({name,category:'楼盘'})
-for(const loc of locations){
-  const named=points.find(p=>p.name===loc.name)
-  if(named){named.ring=loc.ring;continue}
-  const {name,category,ring,approx}=loc
-  const residence=residences[name]
-  const [x,z,roof]=housing[name]||shops[name]||[loc.x,loc.z,residence?.[1]||0]
-  let h=roof||loc.h||0,span=0
-  if(ring)for(let j=0;j<ring.length;j+=2)span=max(span,Math.hypot(ring[j]-x,ring[j+1]-z))
-  if(!h)for(const [height,,[a]] of d.build){
-    if(abs(x-a[0])>span+250||abs(z-a[1])>span+250)continue
-    if(contains(a,x,z)||(ring&&contains(ring,a[0],a[1])))h=max(h,height)
-  }
-  if(name==='银泉酒店')h=68
-  if(name==='中山利和威斯汀酒店')h=305
-  if(name==='中山利和希尔顿花园酒店')h=95
-  if(name==='灯都时代酒店')h=61
-  const dist=residence?residence[2]:roof?max(610,span*2.9):max(295,span*3.25,h*2.7,approx?480:0)
-  const info=loc.district&&loc.note?loc.note:residence?residence[3]:shops[name]?'按街区影像细化的商业建筑，裙楼和塔楼高度为估算。':name==='万科金域国际'?'根据影像估建可辨的住宅，未将所有规划楼栋视为已建成。':
-    name==='万科中央公园'?'同益路两侧的住宅组团，楼位和层数为估算。':roof?'按影像和公开资料估建住宅组团，楼高及楼位为示意。':
-    loc.note||(approx?'根据公开地点资料估计位置，可查看周边街区。':ring?'按公开地图范围定位，可点选范围内的建筑。':'根据公开地图上的地点标记定位，楼位可能有偏差。')
-  points.push({...loc,x,z,h,alias:name==='灯都华庭'?'灯都华庭别墅 临水别墅 灯都华庭联排':name==='世贸新天地'?'世贸商业广场':loc.alias,short:name,dist:loc.dist||dist,yaw:residence?-.16:.32,elev:residence?.76:roof?.48:.66,ty:h*.36,i:points.length,info})
-}
-for(const p of points){
-  p.district??=Object.keys(districtNames).find(k=>districtNames[k].includes(p.name))
-  if(p.name==='北海工业区')Object.assign(p,{dist:700,elev:.74})
-  if(p.name==='海洲万科城南侧民居')Object.assign(p,{dist:430,elev:.64,yaw:.48})
-  if(p.name==='海洲魏氏宗祠周边民居')Object.assign(p,{dist:360,elev:.86,yaw:.3})
-  if(p.name==='富都花园')Object.assign(p,{dist:636,yaw:-.36,elev:.68,ty:18})
-}
-const streets=d.named.map(([name,[x,z]])=>({name,short:name,dist:1230,yaw:0,elev:1.11,ty:0,x,z,h:1,category:'道路',info:'定位到这条道路在模型内最长一段的中点。'}))
-const allPoints=points.concat(streets)
-const streetView=points.find(p=>p.name==='中兴大道街景')
+// Reference points use the same projector as the map mesh. See catalog.js.
+const {points,streets,allPoints,streetView}=buildPlaces(d,basePlaces,districtPlaces)
 const pins=[],buttons=[]
 for(const p of points){
   let el=document.createElement('button');el.className='pin';el.textContent=p.approx&&!housing[p.name]?p.name+'附近':p.name;el.hidden=true
@@ -614,31 +492,8 @@ function updatePins(p){
   $('scale').style.width=round(m/pix)+'px';$('metric').textContent=m>=1000?(m/1000)+' km':m+' m'
   updateMini()
 }
-// A train follows the public rail alignment. Skip its animation in a distant view.
-const line=[],metres=[0],cars=[]
-for(let i=0;i<d.rail.length;i+=2){
-  const pt=new V(d.rail[i],16.5,d.rail[i+1]);if(i)metres.push(metres.at(-1)+pt.distanceTo(line.at(-1)));line.push(pt)
-}
-const railLen=metres.at(-1)
-for(let k=0;k<7;k++){
-  const car=new T.Group()
-  for(let [y,height,col] of [[0,2.9,0xf7f6ea],[.33,1.1,0x275064],[-.73,.29,0x356c92]]){
-    let obj=new T.Mesh(new T.BoxGeometry(21,height,y===0?3.5:3.63),new T.MeshLambertMaterial({color:col}));obj.position.y=y;car.add(obj)
-  }
-  scene.add(car);cars.push(car)
-}
-function train(t){
-  let on=false
-  for(let j=0;j<cars.length;j++){
-    let f=(t*.033+2950-j*22)%railLen,ob=cars[j],i=1
-    while(metres[i]<f)i++
-    let a=line[i-1],b=line[i]
-    ob.position.lerpVectors(a,b,(f-metres[i-1])/(metres[i]-metres[i-1]));ob.rotation.y=Math.atan2(a.z-b.z,b.x-a.x)
-    let m=v.copy(ob.position).project(cam)
-    if(abs(m.x)<1.15&&abs(m.y)<1.18&&m.z<1&&pose().dist<5200)on=true
-  }
-  return on
-}
+const {cars,update:moveTrain}=railTrain(scene,d.rail)
+const train=t=>moveTrain(t,cam,pose().dist)
 // Georeferenced imagery on the same model plane. The town boundary is
 // unchanged across all dates. Only one year's texture is held by the GPU.
 const photoShape=new T.Shape()
@@ -656,17 +511,8 @@ const endpoint=new URLSearchParams(location.search)
 const referencePoints=source.timeline.changes.slice().sort((a,b)=>b.area-a.area)
 const startYear=Number(endpoint.get('year'))
 let aerial=endpoint.get('layer')==='satellite'
-const isPresent=p=>{
-  if(p.category==='道路')return d.year>=2025||d.roadNames.has(p.name)
-  if(p===streetView)return d.year>=2025
-  if(p.name==='海洲片区'||p.name==='曹步片区')return true
-  return d.year>=(p.first||homeYears[p.name]||shops[p.name]?.[3]||firstYear(p.name)||2025)
-}
-function displayName(p){
-  if(p.name==='苏炳添体育馆'&&d.year<=2020)return '古镇体育馆'
-  if((p.name==='银泉广场'&&d.year<=2015)||(p.name==='华丰汇'&&d.year<=2020))return p.name+'现址'
-  return p.name
-}
+const isPresent=p=>present(p,d)
+const displayName=p=>placeName(p,d)
 function captureText(){
   const i=years.indexOf(d.year)
   return aerial?dates[i]+' · '+(d.year<2020?'30':'10')+' m':d.year===2026?'2026 · 现状估建':d.year+' · 历史推演'
@@ -893,16 +739,6 @@ function nextPond(index){
 }
 $('pond').onclick=()=>nextPond((pondIndex+1)%referencePoints.length)
 
-// All comparison stops remain in a fixed geographic position as the date changes.
-const stops=[
-  ['万科金域国际',2025,2026,1031,1960,820,'对照北侧亮带和阴影。2026 年的两处施工框架据此估画，具体楼栋和进度待核。'],
-  ['保利和光尘樾',2025,2026,1300,586,880,'留意东侧住宅。模型把三处施工框架逐步补成带外墙的塔楼，完工时间为估计。'],
-  ['万科中央公园',2020,2025,276,-75,1180,'同益路两侧从空地、绿地逐渐形成住宅组团。可切换卫星图对照。'],
-  ['时代广场与银泉广场',2010,2015,-523,400,680,'看这处路口两侧的塔楼。模型按当期可辨认的主体展示，商场名称可能晚于建筑出现。'],
-  ['华丰汇商圈',2010,2026,-285,1310,800,'对照商业裙楼、塔楼和周围街巷的变化。早年展示的是华丰汇所在位置。'],
-  ['利和中心与古镇站',2000,2026,1320,2020,2140,'沿铁路线观察车站、商业综合体和周围住宅区。可逐档查看水塘与街区的变化。'],
-  ['中山西环高速',2020,2025,2589,-487,2380,'看镇域东侧的高速公路走廊。2020 年档不绘制这条高速，2025 年档开始显示。']
-]
 let stop=null
 function compare(s,instant=false){
   stopYears();cancel();clearSelection();view('')

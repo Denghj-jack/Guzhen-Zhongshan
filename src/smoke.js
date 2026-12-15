@@ -2,8 +2,12 @@
 //   node src/smoke.js [docs] [work/smoke.png]
 // Serves the folder locally, opens it in headless Chrome with software WebGL,
 // and checks that the scene renders, search works and no errors are logged.
+// It then opens the documented share links (places, lanes, ponds, houses,
+// comparisons, street views) and checks that each one shows its panel.
+// Set SMOKE_STATE=work/state.json to save what each link displayed, so that
+// two builds can be compared before and after a refactor.
 import {createServer} from 'node:http'
-import {readFile,mkdir} from 'node:fs/promises'
+import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {extname,join,normalize,dirname} from 'node:path'
 import {chromium} from 'playwright'
 
@@ -41,6 +45,42 @@ try{
   await page.waitForTimeout(4000)
   await mkdir(dirname(shot),{recursive:true})
   await page.screenshot({path:shot})
+  // [query, element that must be visible, text it must contain]
+  const links=[
+    ['?place=时代广场&view=diamond','#place','时代广场'],
+    ['?place=富都花园','#place','富都花园'],
+    ['?place=海洲片区','#place','海洲'],
+    ['?year=2025&focus=万科金域国际','#place','万科金域国际'],
+    ['?year=2020&pond=2&layer=satellite','#place','水面变化'],
+    ['?house=1584','#place','层'],
+    ['?lanes=village','#laneTools',''],
+    ['?lane=762','#laneReadout','#762'],
+    ['?place=全镇街景&stop=wanteng&light=night','#streetControls',''],
+    ['?year=2000','#years','2000'],
+  ]
+  const state={}
+  for(const [query,selector,text] of links){
+    await page.goto(url+query,{waitUntil:'load',timeout:120000})
+    await page.waitForTimeout(3500)
+    const shown=await page.locator(selector).isVisible()
+    const content=await page.locator(selector).innerText()
+    if(!shown||!content.includes(text))throw Error(query+': expected '+selector+' to show “'+text+'”')
+    state[query]=await page.evaluate(()=>({
+      title:document.getElementById('title').textContent,
+      desc:document.getElementById('desc').textContent,
+      date:document.getElementById('date').textContent,
+      night:document.body.classList.contains('night'),
+      pins:[...document.querySelectorAll('#pinlayer .pin')].filter(el=>!el.hidden).map(el=>el.textContent).sort(),
+      dock:[...document.querySelectorAll('#dock button')].filter(el=>!el.hidden).map(el=>el.textContent),
+    }))
+  }
+  await page.goto(url,{waitUntil:'load',timeout:120000})
+  for(const word of ['海洲','万科','中兴大道']){
+    await page.fill('#query',word)
+    state['search '+word]=await page.locator('#resultList button span').allTextContents()
+    if(!state['search '+word].length)throw Error('No search results for '+word)
+  }
+  if(process.env.SMOKE_STATE)await writeFile(process.env.SMOKE_STATE,JSON.stringify(state,null,1))
 }finally{
   await browser.close();server.close()
 }
