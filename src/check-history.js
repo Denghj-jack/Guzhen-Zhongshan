@@ -1,6 +1,7 @@
 // Run from the project root. Validate the data and geometry used by the
 // browser, including when switching back to a previously loaded year.
 import assert from 'node:assert/strict'
+import {test} from 'node:test'
 import {readFileSync} from 'node:fs'
 import {makeModel} from './model.js'
 import {townAt,years,firstYear} from './history.js'
@@ -17,156 +18,174 @@ const raw=read('data/model.json'),timeline=read('data/history/timeline.json')
 raw.timeline=timeline
 raw.plans=read('data/dwellings.json')
 raw.blocks=read('data/blocks.json')
-assert.equal(timeline.tree.length*2,raw.trees.length)
-assert.equal(timeline.build.length,raw.build.length)
-assert.deepEqual(Object.keys(timeline.frames).map(Number),years)
-assert(timeline.changes.length>0)
-for(const p of timeline.changes){
-  assert(!timeline.frames[2026].water.includes(p.i))
-  assert(Math.max(...p.water.slice(0,2))>=27)
-  assert(Math.max(...p.water.slice(2))<=15)
-}
-assert(bays.every(b=>catalog[b.id]&&b.w>0&&Number.isFinite(b.angle)))
-const north=raw.landmarks['利和中心'],south=raw.landmarks['万腾灯博']
-assert(north[1]<south[1]&&north[2]===305&&south[2]===42)
-assert(!raw.landmarks['利和灯博中心'])
-const panel=fronts.find(b=>b.name==='万腾灯博')
-assert(origin(panel,0,2.86)[0]<panel.x,'West sign must face outwards')
-assert.equal(new Set(viewpoints.map(p=>p[0])).size,48)
-assert(viewpoints.every(p=>p.slice(2,10).every(Number.isFinite)))
-assert(viewpoints.some(([slug,name])=>slug==='wanteng'&&name==='万腾灯博'))
-assert.equal(raw.blocks.styles.length,raw.build.length)
-const labels=new Set(raw.blocks.signs.map(([i])=>roadName(i)))
-assert(!labels.has('')&&labels.size<=128)
-assert(fronts.length<=18)
+
+test('历年时间轴与水面变化',()=>{
+  assert.equal(timeline.tree.length*2,raw.trees.length)
+  assert.equal(timeline.build.length,raw.build.length)
+  assert.deepEqual(Object.keys(timeline.frames).map(Number),years)
+  assert(timeline.changes.length>0)
+  for(const p of timeline.changes){
+    assert(!timeline.frames[2026].water.includes(p.i))
+    assert(Math.max(...p.water.slice(0,2))>=27)
+    assert(Math.max(...p.water.slice(2))<=15)
+  }
+})
+
+test('地标、招牌、路名与街景视角',()=>{
+  assert(bays.every(b=>catalog[b.id]&&b.w>0&&Number.isFinite(b.angle)))
+  const north=raw.landmarks['利和中心'],south=raw.landmarks['万腾灯博']
+  assert(north[1]<south[1]&&north[2]===305&&south[2]===42)
+  assert(!raw.landmarks['利和灯博中心'])
+  const panel=fronts.find(b=>b.name==='万腾灯博')
+  assert(origin(panel,0,2.86)[0]<panel.x,'West sign must face outwards')
+  assert.equal(new Set(viewpoints.map(p=>p[0])).size,48)
+  assert(viewpoints.every(p=>p.slice(2,10).every(Number.isFinite)))
+  assert(viewpoints.some(([slug,name])=>slug==='wanteng'&&name==='万腾灯博'))
+  assert.equal(raw.blocks.styles.length,raw.build.length)
+  const labels=new Set(raw.blocks.signs.map(([i])=>roadName(i)))
+  assert(!labels.has('')&&labels.size<=128)
+  assert(fronts.length<=18)
+})
+
 const sites=read('data/estates.json')
-const dd=sites['灯都华庭']
-assert.equal(dd.villas.length,113)
-assert.equal(new Set(dd.villas.map(v=>v[5])).size,dd.villas.length)
-assert(dd.villas.every(([x,z,a,w,h,id])=>dd.replaced.includes(id)&&w>6&&h>7))
-assert.equal(estateIDs.size,Object.values(sites).reduce((n,s)=>n+s.replaced.length,0))
-assert([...estateIDs].every(id=>raw.build[id]&&!raw.blocks.fronts[id]))
-for(const [name,[stop]] of Object.entries(residences)){
-  assert(viewpoints.some(v=>v[0]===stop))
-  assert(sites[name].towers.length>0&&sites[name].water.length>0)
-}
-const localPlaces=read('data/district-places.json')
-assert.equal(new Set(localPlaces.map(p=>p.name)).size,localPlaces.length)
-for(const key of ['海洲','曹步']){
-  assert(localPlaces.some(p=>p.district===key&&p.category==='村庄'))
-  assert(localPlaces.some(p=>p.district===key&&p.category==='工业区'))
-}
-for(const p of localPlaces)assert(years.includes(p.first)&&Number.isFinite(p.x+p.z)&&p.note&&p.source)
-assert.equal(replacements.size,districtHomes.reduce((k,s)=>k+s.replaced.length,0))
-for(const id of replacements.keys())assert(raw.build[id]&&!raw.blocks.fronts[id]&&!estateIDs.has(id))
-assert.equal(homeYears['富都花园'],2015)
-assert(viewpoints.some(v=>v[0]==='fudu'&&v[1]==='富都花园'))
+test('灯都华庭等楼盘替换原有轮廓',()=>{
+  const dd=sites['灯都华庭']
+  assert.equal(dd.villas.length,113)
+  assert.equal(new Set(dd.villas.map(v=>v[5])).size,dd.villas.length)
+  assert(dd.villas.every(([x,z,a,w,h,id])=>dd.replaced.includes(id)&&w>6&&h>7))
+  assert.equal(estateIDs.size,Object.values(sites).reduce((n,s)=>n+s.replaced.length,0))
+  assert([...estateIDs].every(id=>raw.build[id]&&!raw.blocks.fronts[id]))
+  for(const [name,[stop]] of Object.entries(residences)){
+    assert(viewpoints.some(v=>v[0]===stop))
+    assert(sites[name].towers.length>0&&sites[name].water.length>0)
+  }
+})
+
+test('海洲、曹步地名与补绘住宅',()=>{
+  const localPlaces=read('data/district-places.json')
+  assert.equal(new Set(localPlaces.map(p=>p.name)).size,localPlaces.length)
+  for(const key of ['海洲','曹步']){
+    assert(localPlaces.some(p=>p.district===key&&p.category==='村庄'))
+    assert(localPlaces.some(p=>p.district===key&&p.category==='工业区'))
+  }
+  for(const p of localPlaces)assert(years.includes(p.first)&&Number.isFinite(p.x+p.z)&&p.note&&p.source)
+  assert.equal(replacements.size,districtHomes.reduce((k,s)=>k+s.replaced.length,0))
+  for(const id of replacements.keys())assert(raw.build[id]&&!raw.blocks.fronts[id]&&!estateIDs.has(id))
+  assert.equal(homeYears['富都花园'],2015)
+  assert(viewpoints.some(v=>v[0]==='fudu'&&v[1]==='富都花园'))
+})
+
+// 2026 年先后检查两次：第二次模拟从其他年份切回，网格规模必须一致。
 const times=new Map()
-for(const year of [2026,...years]){
-  const d=townAt(raw,year)
-  assert.equal(readFileSync('data/history/'+year+'.webp').toString('ascii',8,12),'WEBP')
-  assert.equal(d.rail.length>0,year>=2015)
-  assert.equal(d.roadNames.has('中山西环高速'),year>=2025)
-  assert.equal(d.roadNames.has('广佛江珠高速'),year>=2020)
-  assert.equal(d.roadNames.has('古镇快线'),year>=2015)
-  assert(d.roads.every(Boolean)&&d.water.every(Boolean))
-  const meshes=makeModel(d),names=new Set(meshes.map(m=>m.name))
-  assert.equal(d.lanes.length>0,year===2026)
-  assert.equal(d.laneStops.length,year===2026?3:0)
-  assert.equal([...names].filter(n=>n.startsWith('支路估绘')).length,year===2026?3:0)
-  if(year===2026){
-    const exportData=read('data/支路估绘.geojson').features
-    assert.equal(exportData.length,d.lanes.length)
-    assert.equal(d.roads.length,timeline.frames[year].roads.length)
-    for(const [i,[kind,width,a]] of d.lanes.entries()){
-      assert(kind>=0&&kind<3&&width>=1.6&&width<=4.6&&a.length>=4&&a.length%2===0&&a.every(Number.isFinite))
-      const f=exportData[i]
-      assert(f.properties.status==='estimated'&&f.properties.navigation===false)
-      assert.equal(f.geometry.coordinates.length*2,a.length)
-      f.geometry.coordinates.forEach(([x,z],j)=>{
-        assert(Math.abs((x-113.185)*102800-a[2*j])<.01&&Math.abs((22.62-z)*110750-a[2*j+1])<.01)
-      })
+for(const [step,year] of [2026,...years].entries()){
+  test(year+' 年场景'+(step&&year===2026?'（切回后重新载入）':''),()=>{
+    const d=townAt(raw,year)
+    assert.equal(readFileSync('data/history/'+year+'.webp').toString('ascii',8,12),'WEBP')
+    assert.equal(d.rail.length>0,year>=2015)
+    assert.equal(d.roadNames.has('中山西环高速'),year>=2025)
+    assert.equal(d.roadNames.has('广佛江珠高速'),year>=2020)
+    assert.equal(d.roadNames.has('古镇快线'),year>=2015)
+    assert(d.roads.every(Boolean)&&d.water.every(Boolean))
+    const meshes=makeModel(d),names=new Set(meshes.map(m=>m.name))
+    assert.equal(d.lanes.length>0,year===2026)
+    assert.equal(d.laneStops.length,year===2026?3:0)
+    assert.equal([...names].filter(n=>n.startsWith('支路估绘')).length,year===2026?3:0)
+    if(year===2026){
+      const exportData=read('data/支路估绘.geojson').features
+      assert.equal(exportData.length,d.lanes.length)
+      assert.equal(d.roads.length,timeline.frames[year].roads.length)
+      for(const [i,[kind,width,a]] of d.lanes.entries()){
+        assert(kind>=0&&kind<3&&width>=1.6&&width<=4.6&&a.length>=4&&a.length%2===0&&a.every(Number.isFinite))
+        const f=exportData[i]
+        assert(f.properties.status==='estimated'&&f.properties.navigation===false)
+        assert.equal(f.geometry.coordinates.length*2,a.length)
+        f.geometry.coordinates.forEach(([x,z],j)=>{
+          assert(Math.abs((x-113.185)*102800-a[2*j])<.01&&Math.abs((22.62-z)*110750-a[2*j+1])<.01)
+        })
+      }
     }
-  }
-  for(const name of Object.keys(residences)){
-    for(const kind of ['solid','wall','glass','water'])
-      assert.equal(meshes.some(m=>m.name===name&&m.kind===kind),year>=2025,year+' '+name+' '+kind)
-  }
-  assert.equal(meshes.some(m=>m.name==='灯都华庭'&&m.kind==='clay'),year>=2025)
-  assert.equal(meshes.some(m=>m.name==='大信新都汇'&&m.kind==='water'),year>=2025)
-  for(const site of workshops){
-    for(const kind of ['shed','sheet','shutter'])
-      assert.equal(meshes.some(m=>m.name===site.name&&m.kind===kind),year>=site.first,year+' '+site.name+' '+kind)
-  }
-  for(const site of districtHomes){
-    const finished=year>=site.first&&site.towers.some((_,i)=>site.works?.[year]?.[i]===undefined)
-    assert.equal(meshes.some(m=>m.name===site.name&&m.kind==='wall'),finished,year+' '+site.name+' façade')
-  }
-  const gates={...homeYears,'利和幸福华庭':2020,'广珠城际 · 江门线':2015}
-  for(const name of Object.keys(raw.landmarks))gates[name]=firstYear(name)
-  for(const [name,spec] of Object.entries(shops))gates[name]=spec[3]
-  for(const [name,start] of Object.entries(gates)){
-    assert(years.includes(start),name)
-    assert.equal(names.has(name),year>=start,year+' '+name)
-  }
-  for(const item of ['中兴大道 · 停放的电动车','中兴大道 · 绿化','中兴大道 · 石材铺地','星光联盟 · 入口设施'])
-    assert.equal(names.has(item),year>=2025,year+' '+item)
-  if(year>=2025){
-    assert(timeline.frames[year].roads.every((id,i)=>id===i))
-    assert([...shopRows(d)].every(b=>b.span>0&&b.category>=0&&b.category<30))
-    for(const kind of ['sheet','clay','shutter','solar','shed'])
-      assert(meshes.some(m=>m.kind===kind&&m.uv?.length*3===m.pos.length*2))
-  }
-  for(const mall of ['星光联盟','世贸新天地','万腾灯博'])
-    for(const kind of ['shopGlass','display','backdrop'])
-      assert.equal(meshes.some(m=>m.name===mall&&m.kind===kind),year>=2025,year+' '+mall+' '+kind)
-  const diamond=meshes.find(m=>m.name==='时代广场'&&m.kind==='diamond')
-  assert.equal(Boolean(diamond),names.has('时代广场'))
-  if(diamond){
-    const top=Math.max(...diamond.pos.filter((_,i)=>i%3===1))
-    assert(Math.abs(top-d.landmarks['时代广场'][2]-crown.rise)<.001)
-  }
-  let count=0
-  for(const m of meshes){
-    assert(m.pos.every(Number.isFinite)&&m.norm.every(Number.isFinite),m.name)
-    if(m.uv)assert(m.uv.every(Number.isFinite),m.name)
-    assert(m.ind.every(i=>i*3<m.pos.length),m.name)
-    count+=m.ind.length/3
-  }
-  if(times.has(year))assert.equal(times.get(year),count)
-  times.set(year,count)
-  console.log(year,d.roads.length,'road segments',d.water.length,'water polygons',count,'triangles')
+    for(const name of Object.keys(residences)){
+      for(const kind of ['solid','wall','glass','water'])
+        assert.equal(meshes.some(m=>m.name===name&&m.kind===kind),year>=2025,year+' '+name+' '+kind)
+    }
+    assert.equal(meshes.some(m=>m.name==='灯都华庭'&&m.kind==='clay'),year>=2025)
+    assert.equal(meshes.some(m=>m.name==='大信新都汇'&&m.kind==='water'),year>=2025)
+    for(const site of workshops){
+      for(const kind of ['shed','sheet','shutter'])
+        assert.equal(meshes.some(m=>m.name===site.name&&m.kind===kind),year>=site.first,year+' '+site.name+' '+kind)
+    }
+    for(const site of districtHomes){
+      const finished=year>=site.first&&site.towers.some((_,i)=>site.works?.[year]?.[i]===undefined)
+      assert.equal(meshes.some(m=>m.name===site.name&&m.kind==='wall'),finished,year+' '+site.name+' façade')
+    }
+    const gates={...homeYears,'利和幸福华庭':2020,'广珠城际 · 江门线':2015}
+    for(const name of Object.keys(raw.landmarks))gates[name]=firstYear(name)
+    for(const [name,spec] of Object.entries(shops))gates[name]=spec[3]
+    for(const [name,start] of Object.entries(gates)){
+      assert(years.includes(start),name)
+      assert.equal(names.has(name),year>=start,year+' '+name)
+    }
+    for(const item of ['中兴大道 · 停放的电动车','中兴大道 · 绿化','中兴大道 · 石材铺地','星光联盟 · 入口设施'])
+      assert.equal(names.has(item),year>=2025,year+' '+item)
+    if(year>=2025){
+      assert(timeline.frames[year].roads.every((id,i)=>id===i))
+      assert([...shopRows(d)].every(b=>b.span>0&&b.category>=0&&b.category<30))
+      for(const kind of ['sheet','clay','shutter','solar','shed'])
+        assert(meshes.some(m=>m.kind===kind&&m.uv?.length*3===m.pos.length*2))
+    }
+    for(const mall of ['星光联盟','世贸新天地','万腾灯博'])
+      for(const kind of ['shopGlass','display','backdrop'])
+        assert.equal(meshes.some(m=>m.name===mall&&m.kind===kind),year>=2025,year+' '+mall+' '+kind)
+    const diamond=meshes.find(m=>m.name==='时代广场'&&m.kind==='diamond')
+    assert.equal(Boolean(diamond),names.has('时代广场'))
+    if(diamond){
+      const top=Math.max(...diamond.pos.filter((_,i)=>i%3===1))
+      assert(Math.abs(top-d.landmarks['时代广场'][2]-crown.rise)<.001)
+    }
+    let count=0
+    for(const m of meshes){
+      assert(m.pos.every(Number.isFinite)&&m.norm.every(Number.isFinite),m.name)
+      if(m.uv)assert(m.uv.every(Number.isFinite),m.name)
+      assert(m.ind.every(i=>i*3<m.pos.length),m.name)
+      count+=m.ind.length/3
+    }
+    if(times.has(year))assert.equal(times.get(year),count)
+    times.set(year,count)
+    console.log(year,d.roads.length,'road segments',d.water.length,'water polygons',count,'triangles')
+  })
 }
 
 // Validate the close-up paths too. The static export intentionally omits
 // the fine rails, grilles, pots and foliage streamed by the web viewer.
 const {bespoke,forms,profile,detailsGrid,fittings}=await import('./dwellings.js')
 const {pickedHouse}=await import('./nearby.js')
-assert.equal(raw.plans.length,raw.build.length)
-assert.equal(raw.count,raw.build.length+Object.keys(raw.landmarks).length)
-const town=townAt(raw,2026),grid=detailsGrid(town)
-const seen=new Set(bespoke)
-let faces=0
-for(const ids of grid.values()){
-  for(const id of ids){
-    assert(!seen.has(id))
-    seen.add(id)
-    const p=profile(town,id)
-    assert(Object.values(p).every(Number.isFinite)&&forms[p.form]&&p.floors>=1&&p.w>0)
-    assert(town.blocks.roofs[id]||town.plans[id].length===7)
+test('近景门窗与点选住宅',()=>{
+  assert.equal(raw.plans.length,raw.build.length)
+  assert.equal(raw.count,raw.build.length+Object.keys(raw.landmarks).length)
+  const town=townAt(raw,2026),grid=detailsGrid(town)
+  const seen=new Set(bespoke)
+  let faces=0
+  for(const ids of grid.values()){
+    for(const id of ids){
+      assert(!seen.has(id))
+      seen.add(id)
+      const p=profile(town,id)
+      assert(Object.values(p).every(Number.isFinite)&&forms[p.form]&&p.floors>=1&&p.w>0)
+      assert(town.blocks.roofs[id]||town.plans[id].length===7)
+    }
+    const pieces=fittings(town,ids)
+    assert(pieces.some(m=>m.kind==='solid'))
+    for(const m of pieces){
+      assert(m.pos.every(Number.isFinite)&&m.norm.every(Number.isFinite))
+      if(m.uv)assert(m.uv.length*3===m.pos.length*2&&m.uv.every(Number.isFinite))
+      assert(m.ind.every(i=>i*3<m.pos.length))
+      faces+=m.ind.length/3
+    }
   }
-  const pieces=fittings(town,ids)
-  assert(pieces.some(m=>m.kind==='solid'))
-  for(const m of pieces){
-    assert(m.pos.every(Number.isFinite)&&m.norm.every(Number.isFinite))
-    if(m.uv)assert(m.uv.length*3===m.pos.length*2&&m.uv.every(Number.isFinite))
-    assert(m.ind.every(i=>i*3<m.pos.length))
-    faces+=m.ind.length/3
-  }
-}
-assert.equal(seen.size,raw.build.length)
-assert.equal(detailsGrid(townAt(raw,2020)).size,0)
-const hit={object:{userData:{hits:[0,7,24,13,87,110]}}}
-for(const [faceIndex,id] of [[0,7],[23,7],[24,13],[86,13],[87,110]])assert.equal(pickedHouse({...hit,faceIndex}),id)
-console.log(seen.size-bespoke.size,'ordinary building fronts,',bespoke.size,'custom site footprints,',
-  Object.keys(raw.landmarks).length,'landmarks,',faces,'close-up triangles across',grid.size,'cells')
+  assert.equal(seen.size,raw.build.length)
+  assert.equal(detailsGrid(townAt(raw,2020)).size,0)
+  const hit={object:{userData:{hits:[0,7,24,13,87,110]}}}
+  for(const [faceIndex,id] of [[0,7],[23,7],[24,13],[86,13],[87,110]])assert.equal(pickedHouse({...hit,faceIndex}),id)
+  console.log(seen.size-bespoke.size,'ordinary building fronts,',bespoke.size,'custom site footprints,',
+    Object.keys(raw.landmarks).length,'landmarks,',faces,'close-up triangles across',grid.size,'cells')
+})
