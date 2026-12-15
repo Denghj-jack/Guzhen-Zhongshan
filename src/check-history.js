@@ -92,6 +92,10 @@ test('搜索地点目录',()=>{
   assert(!isPresent(streetView,old))
   assert.equal(displayName(points.find(p=>p.name==='苏炳添体育馆'),old),'古镇体育馆')
   assert.equal(displayName(points.find(p=>p.name==='苏炳添体育馆'),town),'苏炳添体育馆')
+  // 古镇人民医院 2025 年 11 月迁到华博路新院区。
+  const hospital=points.find(p=>p.name==='古镇人民医院'),former=points.find(p=>p.name==='古镇人民医院旧院区')
+  assert(hospital&&former&&hospital.z<former.z)
+  assert(isPresent(hospital,town)&&!isPresent(hospital,townAt(raw,2020)))
   assert(contains([0,0,10,0,10,10,0,10],5,5)&&!contains([0,0,10,0,10,10,0,10],15,5))
 })
 
