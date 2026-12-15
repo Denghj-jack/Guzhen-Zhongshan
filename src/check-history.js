@@ -14,6 +14,7 @@ import {estateIDs,residences} from './estates.js'
 import {homeYears} from './homes.js'
 import {districtHomes,workshops,replacements} from './districts.js'
 import {buildPlaces,isPresent,displayName,contains,STREET_VIEW} from './catalog.js'
+import {wallIndex,collide,clearance,nearestRoad,RADIUS} from './walk.js'
 const read=path=>JSON.parse(readFileSync(path,'utf8'))
 const raw=read('data/model.json'),timeline=read('data/history/timeline.json')
 raw.timeline=timeline
@@ -97,6 +98,30 @@ test('搜索地点目录',()=>{
   assert(hospital&&former&&hospital.z<former.z)
   assert(isPresent(hospital,town)&&!isPresent(hospital,townAt(raw,2020)))
   assert(contains([0,0,10,0,10,10,0,10],5,5)&&!contains([0,0,10,0,10,10,0,10],15,5))
+})
+
+test('街头漫步：墙体碰撞与道路定位',()=>{
+  // A 10 m square room, walls 3 m tall, as two triangles per side.
+  const pos=[],ind=[]
+  const corners=[[0,0],[10,0],[10,10],[0,10]]
+  corners.forEach(([ax,az],i)=>{
+    const [bx,bz]=corners[(i+1)%4],k=pos.length/3
+    pos.push(ax,0,az,bx,0,bz,bx,3,bz,ax,3,az);ind.push(k,k+1,k+2,k,k+2,k+3)
+  })
+  const cells=wallIndex([{name:'test',kind:'wall',pos:new Float32Array(pos),ind:new Uint32Array(ind)},
+    {name:'test',kind:'road',pos:new Float32Array(pos),ind:new Uint32Array(ind)}])
+  // Walking east from the centre stops one radius short of the wall, and slides along it.
+  const [x,z]=collide(cells,5,5,20,3)
+  assert(Math.abs(x-(10-RADIUS))<.02&&z>7&&z<=10-RADIUS+.02,x+','+z)
+  assert(clearance(cells,5,5,15,5)<.51&&clearance(cells,2,2,8,8)===1)
+  // Roads only become walls when given a wall kind.
+  assert.equal(wallIndex([{name:'r',kind:'road',pos:new Float32Array(pos),ind:new Uint32Array(ind)}]).size,0)
+  const town=townAt(raw,2026),star=town.landmarks['星光联盟']
+  const [rx,rz,,name,dist]=nearestRoad(town,star[0],star[1],true)
+  assert(Number.isFinite(rx+rz)&&name&&dist<200,name+' '+dist)
+  // The real town yields thousands of wall segments.
+  const walls=wallIndex(makeModel(town))
+  assert(walls.size>10000,String(walls.size))
 })
 
 // 2026 年先后检查两次：第二次模拟从其他年份切回，网格规模必须一致。

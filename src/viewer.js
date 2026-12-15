@@ -25,6 +25,7 @@ import {skyDome,lightPoolCanvas} from './sky.js'
 import {buildPlaces,contains,districtNames,isPresent as present,displayName as placeName} from './catalog.js'
 import {railTrain} from './train.js'
 import {stops} from './comparisons.js'
+import {walker,wallBuilder} from './walk.js'
 const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round}=Math
 document.querySelectorAll('i[data-ic]').forEach(el=>el.outerHTML=icon(el.dataset.ic))
 // The offline page embeds the gzipped scene as base64 (PACK). The online page
@@ -73,9 +74,10 @@ const V=T.Vector3,v=new V(),sph=new T.Spherical(),focus=controls.target
 let lastShadow=new V(100000,0,0),shadowSpan=0
 function skyPosition(force=false){
   const dist=cam.position.distanceTo(focus)
-  let span=avenue.active?max(170,cam.position.y*3.65):max(460,min(7600,dist*.86))
-  sun.shadow.normalBias=avenue.active?.074:.55
-  sun.shadow.bias=avenue.active?-.000025:-.00014
+  const low=avenue.active||walk.active
+  let span=low?max(170,cam.position.y*3.65):max(460,min(7600,dist*.86))
+  sun.shadow.normalBias=low?.074:.55
+  sun.shadow.bias=low?-.000025:-.00014
   if(!force&&lastShadow.distanceTo(focus)<span*.21&&abs(span-shadowSpan)<span*.34)return
   shadowSpan=span;lastShadow.copy(focus)
   const c=sun.shadow.camera
@@ -133,7 +135,7 @@ function addMesh(m,pick=true){
   return ob
 }
 
-let closeUp
+let closeUp,staticMeshes=[],wallBuild=null
 function install(){
   landCover(ARCHIVE[years.indexOf(d.year)],()=>{needs=true})
   const kept=new Set(Object.values(materials)),disposed=new Set()
@@ -144,7 +146,8 @@ function install(){
     if(m&&!kept.has(m)&&!disposed.has(m)){disposed.add(m);m.map?.dispose();m.dispose()}
   })
   blocks.length=0;city.clear()
-  for(const m of makeModel(d,true))addMesh(m)
+  staticMeshes=makeModel(d,true);wallBuild=null
+  for(const m of staticMeshes)addMesh(m)
   closeUp=d.year>=2025?nearby(d,mobile,m=>addMesh(m,false)):null
   const lights=new T.BufferGeometry()
   const bulbs=streetLights(d)
@@ -226,6 +229,28 @@ const avenue=streetCamera(stage,cam,controls,icon,()=>{needs=true},()=>{
   avenue.close();cancel();clearSelection();view('')
   set({x,z,ty:12,dist:mq()?676:448,elev:.76,yaw:-.43})
 })
+// Free walking. Walls are indexed once per town, a slice per frame while the
+// walker stands still; the first step finishes the index if it is not done.
+const walls=complete=>{
+  wallBuild||=wallBuilder(staticMeshes)
+  if(complete)wallBuild.step()
+  return wallBuild.cells
+}
+const walk=walker({stage,cam,controls,scene,mobile,town:()=>d,walls,redraw:()=>{needs=true},exit:()=>leaveWalk()})
+function startWalk(){
+  if(aerial||d.year<2025)return
+  stopYears();cancel();clearSelection();view('')
+  if(document.body.classList.contains('clean'))clean()
+  const p=pose()
+  walk.open(p.x,p.z,-p.yaw);skyPosition(true)
+}
+function leaveWalk(){
+  if(!walk.active)return
+  const [x,z,yaw]=walk.position
+  walk.close();view('')
+  set({x,z,ty:0,dist:mq()?420:300,elev:.62,yaw:-yaw});skyPosition(true)
+}
+$('stroll').onclick=startWalk
 const easing=t=>t*t*(3-2*t)
 function fly(to,ms=1150){
   let from=pose(),dy=to.yaw-from.yaw
@@ -391,6 +416,11 @@ controls.addEventListener('start',()=>{cancel();view('')})
 controls.addEventListener('change',()=>needs=true)
 document.addEventListener('keydown',e=>{
   if(document.activeElement===q||$('info').open||$('changesList').open)return
+  if(walk.active){
+    if(e.key.toLowerCase()==='h')clean()
+    else walk.key(e)
+    return
+  }
   if(avenue.active&&e.key.toLowerCase()!=='h'){
     if(e.key==='Escape'&&document.body.classList.contains('clean'))clean()
     else avenue.key(e.key)
@@ -430,7 +460,7 @@ let down
 stage.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]})
 stage.onclick=e=>{
   if(e.detail>1||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return
-  if(aerial||avenue.active)return
+  if(aerial||avenue.active||walk.active)return
   if(laneMeshes.size)return pickLane(e)
   aim(e);let hit=ray.intersectObjects(blocks,false)[0]
   if(!hit)return
@@ -441,7 +471,7 @@ stage.onclick=e=>{
   if(id!==undefined&&d.year>=2025)lookAtHouse(id)
 }
 stage.ondblclick=e=>{
-  if(avenue.active)return
+  if(avenue.active||walk.active)return
   aim(e)
   const hit=(!aerial&&!laneMeshes.size&&ray.intersectObjects(blocks,false)[0]?.point)||ray.ray.intersectPlane(new T.Plane(new V(0,1,0)),new V())
   if(hit&&abs(hit.x)<4000&&abs(hit.z)<7600){
@@ -471,6 +501,8 @@ function updateMini(){
   ctx.beginPath();ctx.arc(0,0,10,0,PI*2);ctx.fillStyle='#cb462b';ctx.strokeStyle='white';ctx.lineWidth=4;ctx.fill();ctx.stroke();ctx.restore()
 }
 map.onclick=e=>{
+  // While walking, a click on the town map moves the walker to the nearest road there.
+  if(walk.active){walk.open((e.offsetX*3-cx)/ratio,(e.offsetY*3-cy)/ratio,walk.position[2]);return}
   cancel()
   if(!laneMeshes.size)clearSelection()
   view('')
@@ -556,6 +588,8 @@ function syncTime(){
   $('day').disabled=$('night').disabled=aerial
   $('plan').disabled=aerial
   $('lanes').hidden=aerial||d.year!==2026||!d.lanes?.length
+  $('stroll').hidden=aerial||d.year<2025
+  if(walk.active&&(aerial||d.year<2025))leaveWalk()
   $('aerial').textContent=aerial?'三维图':'卫星图';pressed('aerial',aerial)
   $('matches').hidden=true
   city.visible=!aerial;photo.visible=aerial
@@ -796,6 +830,7 @@ function openLocation(){
   }
 }
 openLocation()
+if(endpoint.has('walk')&&!aerial&&d.year>=2025)startWalk()
 if(endpoint.get('light')==='night')lighting(true)
 const preset=stops.find(s=>s[0]===endpoint.get('focus'))
 if(preset)compare(preset,true)
@@ -804,20 +839,26 @@ window.addEventListener('hashchange',openLocation)
 window.addEventListener('resize',()=>{
   cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight,false)
   if(avenue.active)avenue.resize()
+  else if(walk.active)walk.resize()
   else if(viewId==='home'||viewId==='all')set(overview(viewId))
   needs=true
 })
 let lastTrain=0,lastDraw=0
+let lastTick=0
 function loop(t){
   requestAnimationFrame(loop)
   if(document.hidden||mobile&&t-lastDraw<30)return
+  const dt=min(.1,(t-(lastTick||t))/1000);lastTick=t
+  const low=avenue.active||walk.active
+  if(walk.active){walls(false);wallBuild.step(8)}
+  if(walk.update(dt))needs=true
   if(playing&&t>=nextYear){
     if(d.year===2026)stopYears()
     else chooseYear(years[years.indexOf(d.year)+1],true)
   }
   if(flight)updateFlight(t)
   if(touring)moveTour(t)
-  if(!avenue.active)controls.update()
+  if(!low)controls.update()
   const needsUI=needs
   if(t-lastTrain>100){
     lastTrain=t
@@ -827,21 +868,21 @@ function loop(t){
   if(!aerial&&traffic?.(t,cam,focus,night,needs))needs=true
   if(!needs)return
   const p=pose()
-  if(dots)dots.material.size=avenue.active?5.5:min(112,max(9,p.dist*.011))
+  if(dots)dots.material.size=low?5.5:min(112,max(9,p.dist*.011))
   // Keep the roof in frame while orbiting close to its elevated centre.
   const maxFocus=Math.hypot(p.x-crown.x,p.z-crown.z)<18
     ?Math.max(source.landmarks['时代广场'][2]+crown.rise,p.dist*.72):p.dist*.72
-  if(!avenue.active&&focus.y>maxFocus){cam.position.y-=focus.y-maxFocus;focus.y=maxFocus}
-  cam.near=avenue.active?.29:max(.65,p.dist*.023);cam.far=avenue.active?2400:max(12000,p.dist+18000);cam.updateProjectionMatrix()
+  if(!low&&focus.y>maxFocus){cam.position.y-=focus.y-maxFocus;focus.y=maxFocus}
+  cam.near=walk.active?.15:low?.29:max(.65,p.dist*.023);cam.far=low?2400:max(12000,p.dist+18000);cam.updateProjectionMatrix()
   scene.fog.near=p.dist*.86;scene.fog.far=p.dist+max(1150,min(14000,p.dist*1.65))
-  if(avenue.active){
+  if(low){
     scene.fog.near=134+cam.position.y*.95
     scene.fog.far=(night?1150:1640)+min(530,cam.position.y*3)
   }
   if(!aerial&&closeUp&&!flight&&closeUp(focus,p.dist))r.shadowMap.needsUpdate=true
   skyPosition()
   reflect(avenue.keyName==='villa',night,materials.water)
-  r.render(scene,cam);if(needsUI&&!avenue.active)updatePins(p)
+  r.render(scene,cam);if(needsUI&&!avenue.active)walk.active?updateMini():updatePins(p)
   needs=false;lastDraw=t;$('splash').hidden=true
 }
 requestAnimationFrame(loop)

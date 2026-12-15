@@ -3,7 +3,8 @@
 // Serves the folder locally, opens it in headless Chrome with software WebGL,
 // and checks that the scene renders, search works and no errors are logged.
 // It then opens the documented share links (places, lanes, ponds, houses,
-// comparisons, street views) and checks that each one shows its panel.
+// comparisons, street views) and checks that each one shows its panel, and
+// that walk mode starts from ?walk=1, switches view with V and exits on Esc.
 // Set SMOKE_STATE=work/state.json to save what each link displayed, so that
 // two builds can be compared before and after a refactor.
 import {createServer} from 'node:http'
@@ -74,6 +75,19 @@ try{
       dock:[...document.querySelectorAll('#dock button')].filter(el=>!el.hidden).map(el=>el.textContent),
     }))
   }
+  // Walk mode: enter from a share link, take a few steps, switch to the
+  // third-person view and leave again.
+  await page.goto(url+'?place=星光联盟&walk=1',{waitUntil:'load',timeout:120000})
+  const walking=()=>page.evaluate(()=>document.body.classList.contains('onWalk'))
+  await page.waitForFunction(()=>document.body.classList.contains('onWalk'),null,{timeout:30000}).catch(()=>{})
+  if(!await walking()||!await page.locator('#walkExit').isVisible())throw Error('?walk=1 did not start walking')
+  if(!(await page.locator('#walkPlace').innerText()).trim())throw Error('Walk mode shows no place name')
+  await page.keyboard.down('w');await page.waitForTimeout(1500);await page.keyboard.up('w')
+  const before=await page.locator('#walkView').innerText()
+  await page.keyboard.press('v')
+  if(await page.locator('#walkView').innerText()===before)throw Error('V did not switch the walking view')
+  await page.keyboard.press('Escape');await page.waitForTimeout(500)
+  if(await walking())throw Error('Esc did not leave walk mode')
   await page.goto(url,{waitUntil:'load',timeout:120000})
   for(const word of ['海洲','万科','中兴大道']){
     await page.fill('#query',word)
