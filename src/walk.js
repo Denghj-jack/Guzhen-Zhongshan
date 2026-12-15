@@ -1,23 +1,57 @@
-// Free walking at street level. Walls come from the static town meshes: every
-// near-vertical triangle that crosses knee or chest height becomes a short 2D
-// segment, so landmarks, estates and ordinary houses all block the walker
-// without a separate collision model. Ground is the flat town plane.
-import * as T from 'three'
+// Collision and ground for street level. Walls come from the static town
+// meshes: every near-vertical triangle that crosses knee or head height above
+// the road becomes a short 2D segment, so landmarks, estates and ordinary
+// houses all block the walker and the car without a separate collision model.
+// Near-flat faces of roads, pavements and plinths give the ground height.
 import {roadName} from './neighbourhood.js'
 const {abs,min,max,hypot,sin,cos,atan2,floor,PI}=Math
 
 export const EYE=1.62,RADIUS=.4,WALK=1.6,RUN=5.2
-const BANDS=[.6,1.4],CELL=8
+// Streets and pavements sit about 0.6 m above the model's zero, so walls are
+// cut at roughly knee and head height above the road.
+const BANDS=[1.05,1.8],CELL=8
+// Floors the walker or a car can stand on: near-flat faces below 2.2 m.
+const FLOOR=new Set(['ground','road','solid','paving','garden','grass','park','pitch','lane','line'])
 // Ground cover, roads, water and foliage never block the way.
 const OPEN=new Set(['ground','base','garden','road','line','water','grass','paving','tree','grove','wood','park','pitch','lane','light','ice'])
 
 // Index wall segments in 8 m cells. `meshes` are makeModel() results. The
 // work is split into slices so a caller can spread it over several frames:
-// wallBuilder(meshes) returns {cells, step(ms)}, where step() works for about `ms`
-// milliseconds and returns true once every mesh is indexed.
+// wallBuilder(meshes) returns {cells, floors, step(ms)}, where step() works
+// for about `ms` milliseconds and returns true once every mesh is indexed.
+// `floors` answers heights once the index is complete (see floorAt).
 const key=(x,z)=>(x+32768)*65536+z+32768
 export function wallBuilder(meshes){
-  const lists=new Map(),cells=new Map()
+  const lists=new Map(),cells=new Map(),floorLists=new Map(),plane=[]
+  const floors={cells:new Map(),data:null}
+  // Store a flat triangle as its corners and the plane y = a + b·x + c·z.
+  const putFloor=(p,a,b,c,ny,nx,nz)=>{
+    const ax=p[a],az=p[a+2],bx=p[b],bz=p[b+2],cx=p[c],cz=p[c+2]
+    const z0=min(az,bz,cz),z1=max(az,bz,cz)
+    const id=plane.length/9
+    plane.push(ax,az,bx,bz,cx,cz,p[a+1]+(nx*ax+nz*az)/ny,-nx/ny,-nz/ny)
+    // Long road strips cross many cells, so fill only the cells each row of
+    // the triangle covers rather than its bounding box.
+    const edges=[[ax,az,bx,bz],[bx,bz,cx,cz],[cx,cz,ax,az]]
+    for(let row=floor(z0/CELL);row<=floor(z1/CELL);row++){
+      const lo=max(z0,row*CELL),hi=min(z1,row*CELL+CELL)
+      let x0=Infinity,x1=-Infinity
+      for(const [px,pz,qx,qz] of edges){
+        for(const zz of [lo,hi]){
+          if((pz-zz)*(qz-zz)>0)continue
+          const x=pz===qz?min(px,qx):px+(qx-px)*(zz-pz)/(qz-pz)
+          x0=min(x0,x,pz===qz?max(px,qx):x);x1=max(x1,x,pz===qz?max(px,qx):x)
+        }
+        if(pz>=lo&&pz<=hi){x0=min(x0,px);x1=max(x1,px)}
+      }
+      for(let col=floor(x0/CELL);col<=floor(x1/CELL);col++){
+        const k=key(col,row)
+        let list=floorLists.get(k)
+        if(!list)floorLists.set(k,list=[])
+        list.push(id)
+      }
+    }
+  }
   const put=(ax,az,bx,bz)=>{
     const x0=floor(min(ax,bx)/CELL),x1=floor(max(ax,bx)/CELL)
     const z0=floor(min(az,bz)/CELL),z1=floor(max(az,bz)/CELL)
@@ -28,7 +62,7 @@ export function wallBuilder(meshes){
       list.push(ax,az,bx,bz)
     }
   }
-  const todo=meshes.filter(m=>!OPEN.has(m.kind)&&!m.name.startsWith('支路估绘'))
+  const todo=meshes.filter(m=>!m.name.startsWith('支路估绘')&&(FLOOR.has(m.kind)||!OPEN.has(m.kind)))
   let mesh=0,tri=0
   // Where the edge i→j crosses height h, as a point on the ground plane.
   let hx=0,hz=0,n=0,sx=0,sz=0
@@ -41,17 +75,20 @@ export function wallBuilder(meshes){
   const step=(ms=Infinity)=>{
     const until=performance.now()+ms
     while(mesh<todo.length){
-      const p=todo[mesh].pos,ind=todo[mesh].ind
+      const p=todo[mesh].pos,ind=todo[mesh].ind,kind=todo[mesh].kind
+      const wall=!OPEN.has(kind),ground=FLOOR.has(kind)
       const stop=min(ind.length,tri+12000)
       for(;tri<stop;tri+=3){
         const a=ind[tri]*3,b=ind[tri+1]*3,c=ind[tri+2]*3
         const ay=p[a+1],by=p[b+1],cy=p[c+1]
         const lo=min(ay,by,cy),hi=max(ay,by,cy)
-        if(hi<BANDS[0]||lo>BANDS[1])continue
-        // Skip floors, roofs and gentle slopes: walls are near vertical.
+        const flat=ground&&hi<2.2
+        if(!flat&&(!wall||hi<BANDS[0]||lo>BANDS[1]))continue
         const ux=p[b]-p[a],uy=by-ay,uz=p[b+2]-p[a+2],vx=p[c]-p[a],vy=cy-ay,vz=p[c+2]-p[a+2]
-        const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx
-        if(ny*ny>.25*(nx*nx+ny*ny+nz*nz))continue
+        const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,n2=nx*nx+ny*ny+nz*nz
+        if(flat&&ny*ny>.8*n2){putFloor(p,a,b,c,ny,nx,nz);continue}
+        // Skip floors, roofs and gentle slopes: walls are near vertical.
+        if(!wall||hi<BANDS[0]||lo>BANDS[1]||ny*ny>.25*n2)continue
         for(const h of BANDS){
           if(lo>h||hi<h)continue
           n=0;cross(p,a,b,h);cross(p,b,c,h);cross(p,c,a,h)
@@ -61,13 +98,15 @@ export function wallBuilder(meshes){
       if(tri>=ind.length)mesh++,tri=0
       if(performance.now()>until)return false
     }
-    if(lists.size){
+    if(lists.size||floorLists.size){
       for(const [k,list] of lists)cells.set(k,Float32Array.from(list))
-      lists.clear()
+      for(const [k,list] of floorLists)floors.cells.set(k,Int32Array.from(list))
+      floors.data=Float32Array.from(plane)
+      lists.clear();floorLists.clear();plane.length=0
     }
     return true
   }
-  return {cells,step}
+  return {cells,floors,step}
 }
 
 // Build the whole index at once (tests, and walking before a slice finished).
@@ -75,6 +114,23 @@ export function wallIndex(meshes){
   const build=wallBuilder(meshes)
   build.step()
   return build.cells
+}
+
+// Height of the highest floor under (x, z) that is no higher than `top`, or
+// `fallback` where nothing is indexed there.
+export function floorAt(floors,x,z,top=2.2,fallback=null){
+  const list=floors.data&&floors.cells.get(key(floor(x/CELL),floor(z/CELL)))
+  if(!list)return fallback
+  const f=floors.data
+  let best=-Infinity
+  for(let i=0;i<list.length;i++){
+    const o=list[i]*9,ax=f[o],az=f[o+1],bx=f[o+2],bz=f[o+3],cx=f[o+4],cz=f[o+5]
+    const d1=(x-bx)*(az-bz)-(ax-bx)*(z-bz),d2=(x-cx)*(bz-cz)-(bx-cx)*(z-cz),d3=(x-ax)*(cz-az)-(cx-ax)*(z-az)
+    if((d1<0||d2<0||d3<0)&&(d1>0||d2>0||d3>0))continue
+    const y=f[o+6]+f[o+7]*x+f[o+8]*z
+    if(y<=top+1e-3&&y>best)best=y
+  }
+  return best>-Infinity?best:fallback
 }
 
 function near(cells,x,z,reach,visit){
@@ -136,140 +192,4 @@ export function nearestRoad(d,x,z,named=false){
     }
   }
   return best
-}
-
-// A simple stand-in figure for the third-person view, about 1.7 m tall.
-function figure(){
-  const body=new T.Group(),coat=new T.MeshLambertMaterial({color:0x2f5d73}),skin=new T.MeshLambertMaterial({color:0xe0b38f})
-  const torso=new T.Mesh(new T.CapsuleGeometry(.2,.62,4,10),coat);torso.position.y=1.08
-  const head=new T.Mesh(new T.SphereGeometry(.13,16,12),skin);head.position.y=1.6
-  const legs=new T.Mesh(new T.CapsuleGeometry(.14,.55,4,8),new T.MeshLambertMaterial({color:0x27323a}));legs.position.y=.45
-  for(const part of [torso,head,legs]){part.castShadow=true;body.add(part)}
-  body.visible=false
-  return body
-}
-
-// Camera, input and HUD for walking. `town()` returns the current town data,
-// `walls(complete)` its wall index, which may still be filling in unless
-// `complete` is set. `redraw()` asks for a frame; `exit()` leaves.
-export function walker({stage,cam,controls,scene,town,walls,redraw,exit,mobile}){
-  const el=id=>document.getElementById(id)
-  const keys=new Set(),pointers=new Map(),stick={x:0,z:0,id:null}
-  const avatar=figure();scene.add(avatar)
-  let active=false,x=0,z=0,yaw=0,pitch=-.04,third=false,fov=68,bob=0,place='',checked=0
-  function look(){
-    const eye=new T.Vector3(x,EYE+(keys.size||stick.x||stick.z?sin(bob)*.035:0),z)
-    const dir=new T.Vector3(sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
-    avatar.visible=third;avatar.position.set(x,0,z);avatar.rotation.y=-yaw
-    if(third){
-      // Over the shoulder, pulled in when a wall is behind the walker.
-      const back=4.2,bx=x-sin(yaw)*back,bz=z+cos(yaw)*back
-      const room=clearance(walls(false),x,z,bx,bz)*back-.35
-      const dist=max(.8,min(back,room))
-      eye.set(x-sin(yaw)*dist,2.35+max(0,-pitch)*1.5,z+cos(yaw)*dist)
-      dir.y=min(dir.y,.2)-.12
-    }
-    cam.position.copy(eye)
-    controls.target.copy(eye).addScaledVector(dir,third?6:4)
-    cam.lookAt(controls.target);cam.fov=fov;cam.updateProjectionMatrix()
-  }
-  function label(force=false){
-    const now=performance.now()
-    if(!force&&now-checked<600)return
-    checked=now
-    const [,,,name,dist]=nearestRoad(town(),x,z,true)
-    const next=dist<45?name:''
-    if(next!==place||force){place=next;el('walkPlace').textContent=place||'古镇镇'}
-  }
-  function update(dt){
-    if(!active)return false
-    let fx=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0)
-    let sx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0)
-    fx+=-stick.z;sx+=stick.x
-    const turn=(keys.has('e')?1:0)-(keys.has('q')?1:0)
-    if(turn){yaw+=turn*dt*1.8}
-    const amount=hypot(fx,sx)
-    if(!amount&&!turn)return false
-    if(amount){
-      const run=keys.has('shift')||hypot(stick.x,stick.z)>.92
-      const speed=(run?RUN:WALK)*min(1,amount)/amount*dt
-      const dx=(sin(yaw)*fx+cos(yaw)*sx)*speed,dz=(-cos(yaw)*fx+sin(yaw)*sx)*speed
-      ;[x,z]=collide(walls(true),x,z,dx,dz)
-      bob+=dt*(run?13:8.5)
-      label()
-    }
-    look();redraw()
-    return true
-  }
-  function toggleView(){third=!third;el('walkView').textContent=third?'第一人称':'第三人称';look();redraw()}
-  el('walkView').onclick=toggleView
-  el('walkExit').onclick=()=>exit()
-  // Drag anywhere to look around. The stick on touch screens moves.
-  stage.addEventListener('pointerdown',e=>{
-    if(!active)return
-    stage.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY})
-  })
-  stage.addEventListener('pointermove',e=>{
-    const p=pointers.get(e.pointerId)
-    if(!active||!p)return
-    const per=fov*PI/(180*innerHeight)
-    yaw-=(e.clientX-p.x)*per;pitch=max(-1.2,min(1.2,pitch+(e.clientY-p.y)*per))
-    p.x=e.clientX;p.y=e.clientY;look();redraw()
-  })
-  for(const ev of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(ev,e=>pointers.delete(e.pointerId))
-  stage.addEventListener('wheel',e=>{
-    if(!active)return
-    e.preventDefault();fov=max(35,min(90,fov*Math.exp(Math.max(-.2,Math.min(.2,e.deltaY*.001)))));look();redraw()
-  },{passive:false})
-  const pad=el('walkStick'),knob=pad.firstElementChild
-  function steer(e){
-    const r=pad.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,reach=r.width/2
-    let dx=(e.clientX-cx)/reach,dy=(e.clientY-cy)/reach
-    const len=hypot(dx,dy);if(len>1){dx/=len;dy/=len}
-    stick.x=dx;stick.z=dy
-    knob.style.transform='translate('+dx*reach*.6+'px,'+dy*reach*.6+'px)'
-    redraw()
-  }
-  pad.addEventListener('pointerdown',e=>{e.stopPropagation();stick.id=e.pointerId;pad.setPointerCapture(e.pointerId);steer(e)})
-  pad.addEventListener('pointermove',e=>{if(e.pointerId===stick.id)steer(e)})
-  for(const ev of ['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(ev,e=>{
-    if(e.pointerId!==stick.id)return
-    stick.id=null;stick.x=stick.z=0;knob.style.transform=''
-  })
-  addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()))
-  addEventListener('blur',()=>keys.clear())
-  return {
-    get active(){return active},
-    get moving(){return keys.size>0||stick.x!==0||stick.z!==0},
-    get position(){return [x,z,yaw]},
-    open(px,pz,heading=0){
-      const [rx,rz,along,,,width]=nearestRoad(town(),px,pz)
-      // Face along the road in the direction closest to the current view,
-      // and stand near its edge, clear of any wall.
-      const turn=a=>abs(atan2(sin(a-heading),cos(a-heading)))
-      yaw=turn(along)<=turn(along+PI)?along:along+PI
-      const side=max(0,width/2-1.2)
-      ;[x,z]=collide(walls(false),rx+cos(yaw)*side,rz+sin(yaw)*side,0,0)
-      active=true;pitch=-.04;controls.enabled=false
-      document.body.classList.add('onWalk')
-      label(true);look();redraw()
-    },
-    close(){
-      if(!active)return
-      active=false;keys.clear();pointers.clear();stick.x=stick.z=0;avatar.visible=false
-      document.body.classList.remove('onWalk')
-      cam.fov=38;cam.updateProjectionMatrix();controls.enabled=true
-    },
-    key(e){
-      const k=e.key.toLowerCase()
-      if(k==='escape')return exit()
-      if(k==='v'){toggleView();return}
-      if(['w','a','s','d','q','e','shift','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){
-        e.preventDefault();keys.add(k);redraw()
-      }
-    },
-    update,
-    resize(){if(active)look()},
-    mobile
-  }
 }

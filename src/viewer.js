@@ -25,8 +25,12 @@ import {skyDome,lightPoolCanvas} from './sky.js'
 import {buildPlaces,contains,districtNames,isPresent as present,displayName as placeName} from './catalog.js'
 import {railTrain} from './train.js'
 import {stops} from './comparisons.js'
-import {walker,wallBuilder} from './walk.js'
-const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round}=Math
+import {wallBuilder} from './walk.js'
+import {walker} from './street.js'
+import {crowd as makeCrowd} from './crowd.js'
+import {streetSound,rainField} from './ambience.js'
+import {QUALITY,chooseQuality} from './quality.js'
+const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round,hypot}=Math
 document.querySelectorAll('i[data-ic]').forEach(el=>el.outerHTML=icon(el.dataset.ic))
 // The offline page embeds the gzipped scene as base64 (PACK). The online page
 // fetches the same gzipped bytes from PACK_URL so that the browser can cache
@@ -62,14 +66,15 @@ if(!gl){
 }else init()
 function init(){
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(38,innerWidth/innerHeight,2,50000),r=new T.WebGLRenderer({canvas:stage,context:gl,antialias:true,alpha:false})
-r.setPixelRatio(min(devicePixelRatio,mobile?1.65:2));r.setSize(innerWidth,innerHeight,false)
+let quality=chooseQuality(new URLSearchParams(location.search).get('quality'),mobile)
+r.setPixelRatio(min(devicePixelRatio,QUALITY[quality].ratio));r.setSize(innerWidth,innerHeight,false)
 r.shadowMap.enabled=true;r.shadowMap.type=T.PCFShadowMap;r.shadowMap.autoUpdate=false
 const controls=new OrbitControls(cam,stage)
 controls.minDistance=42;controls.maxDistance=32000;controls.maxPolarAngle=PI*.471;controls.enableDamping=true;controls.dampingFactor=.14
 controls.screenSpacePanning=false;controls.rotateSpeed=.65;controls.zoomSpeed=1.05
 const sky=new T.HemisphereLight(0xeaf6ff,0xe3d4cb,1.62),sun=new T.DirectionalLight(0xfff1d7,2.03)
 scene.add(sky,sun,sun.target)
-sun.castShadow=true;sun.shadow.mapSize.setScalar(mobile?2048:4096);sun.shadow.bias=-.00014;sun.shadow.normalBias=.55;sun.shadow.radius=2
+sun.castShadow=QUALITY[quality].shadow>0;sun.shadow.mapSize.setScalar(QUALITY[quality].shadow||2048);sun.shadow.bias=-.00014;sun.shadow.normalBias=.55;sun.shadow.radius=2
 const V=T.Vector3,v=new V(),sph=new T.Spherical(),focus=controls.target
 let lastShadow=new V(100000,0,0),shadowSpan=0
 function skyPosition(force=false){
@@ -82,7 +87,7 @@ function skyPosition(force=false){
   shadowSpan=span;lastShadow.copy(focus)
   const c=sun.shadow.camera
   c.left=-span;c.right=span;c.top=span;c.bottom=-span;c.near=1;c.far=span*5+3000;c.updateProjectionMatrix()
-  sun.position.set(-.87,1.05,.56).multiplyScalar(span*1.36+400).add(focus);sun.target.position.copy(focus)
+  sun.position.set(-.87,1.05*(1-.72*sunDip),.56).normalize().multiplyScalar(hypot(-.87,1.05,.56)*(span*1.36+400)).add(focus);sun.target.position.copy(focus)
   r.shadowMap.needsUpdate=true
 }
 const tex={},materials={},blocks=[]
@@ -135,7 +140,7 @@ function addMesh(m,pick=true){
   return ob
 }
 
-let closeUp,staticMeshes=[],wallBuild=null
+let closeUp,staticMeshes=[],wallBuild=null,wallReady=false,wallPrev=null
 function install(){
   landCover(ARCHIVE[years.indexOf(d.year)],()=>{needs=true})
   const kept=new Set(Object.values(materials)),disposed=new Set()
@@ -146,6 +151,10 @@ function install(){
     if(m&&!kept.has(m)&&!disposed.has(m)){disposed.add(m);m.map?.dispose();m.dispose()}
   })
   blocks.length=0;city.clear()
+  // While walking or driving through a year change, keep using the previous
+  // year's walls until the new ones are ready.
+  wallPrev=walk?.active&&wallReady?wallBuild:null
+  wallReady=false
   staticMeshes=makeModel(d,true);wallBuild=null
   for(const m of staticMeshes)addMesh(m)
   closeUp=d.year>=2025?nearby(d,mobile,m=>addMesh(m,false)):null
@@ -159,37 +168,65 @@ function install(){
   if(d.year>=2025)signs(city)
   traffic=d.year>=2025?createTraffic(city,d,mobile):null
   loadedYear=d.year
+  if(walk?.active){crowd.reset(d,QUALITY[quality].crowd);walk.rebuilt()}
 }
-let night=false
-function lighting(b){
-  if(dots)dots.visible=b
-  if(pools)pools.visible=b
-  art?.(b)
-  night=b;document.body.classList.toggle('night',b);pressed('night',b);pressed('day',!b)
-  bg.set(b?0x091329:0x529bd2);haze.set(b?0x152644:0xd5e8ee);scene.fog.color.copy(haze)
-  dome.material.uniforms.horizon.value.set(b?0x26334d:0xfff4df)
-  sky.color.set(b?0x8397e1:0xe5f4ff);sky.groundColor.set(b?0x595481:0xe6d3bf);sky.intensity=b?.39:1.31
-  sun.color.set(b?0x9cbfff:0xffeed2);sun.intensity=b?.46:2.48
+let night=false,dusk=0,duskRun=null,weather='clear',sunDip=0
+// Material looks by day and by night: [emissive, intensity, colour]. An
+// undefined intensity leaves the material's own.
+function looks(k,b){
+  if(k==='backdrop')return [0xffdbb4,b?1.8:1.14,0xffffff]
+  if(k==='display')return [0xffffff,b?1.65:.68,0xffffff]
+  if(k==='diamond')return [0xe1faff,b?1.36:.19,0xffffff]
+  if(!b)return [0,undefined,k==='light'?0xfdf0e0:0xffffff]
+  if(k==='shopGlass')return [0,undefined,0x132541]
+  if(k==='paving')return [0x161924,1,0xffffff]
+  if(k==='ice')return [0xa6dbff,1.55,0xffffff]
+  if(k==='shed')return [0xe5f8ff,.56,0xffffff]
+  if(k==='wall'||k==='village'||k==='glass')return [0xffffff,k==='glass'?.91:.69,0xffffff]
+  if(k==='light')return [0xffb444,1.58,0xffffff]
+  if(k==='road')return [0x24202a,undefined,0xffffff]
+  if(k==='line')return [0xffdfad,.10,0xffffff]
+  if(k==='grove')return [0x08120e,undefined,0xffffff]
+  if(k==='water')return [0x082643,undefined,0x548eca]
+  return [0,undefined,0xffffff]
+}
+// Ground materials follow the sky; lamps, windows and signs come on a little
+// later through dusk, so the street lights brighten as the sky darkens.
+const SKYLIT=new Set(['road','paving','grove','water','shopGlass'])
+const ca=new T.Color(),cb=new T.Color()
+const blend=(a,b,u)=>ca.set(a).lerp(cb.set(b),u).clone()
+// Day (0) through sunset (0.5) to night (1).
+const through=(day,eve,dark,u)=>u<.5?blend(day,eve,u*2):blend(eve,dark,u*2-1)
+function shade(u){
+  const lamps=u<=0?0:u>=1?1:T.MathUtils.smoothstep(u,.3,.85)
+  const b=u>=.5,wet=weather==='rain'?1:0,mist=weather==='fog'?1:wet*.5
+  dusk=u
+  if(dots){dots.visible=lamps>0;dots.material.opacity=.93*lamps}
+  if(pools)pools.visible=lamps>.5
+  art?.(lamps>.5)
+  night=b;document.body.classList.toggle('night',b)
+  pressed('night',u>=1&&!duskRun);pressed('day',u<=0&&!duskRun);pressed('dusk',!!duskRun||u>0&&u<1)
+  const grey=blend(0xbcc6cb,0x1d2633,u)
+  bg.copy(through(0x529bd2,0x6d84b8,0x091329,u)).lerp(grey,max(.75*mist,.8*wet))
+  haze.copy(through(0xd5e8ee,0xf0c6a0,0x152644,u)).lerp(grey,max(mist,.85*wet));scene.fog.color.copy(haze)
+  dome.material.uniforms.horizon.value.copy(through(0xfff4df,0xffa766,0x26334d,u)).lerp(grey,max(mist,.85*wet))
+  sky.color.copy(through(0xe5f4ff,0xffd9b8,0x8397e1,u));sky.groundColor.copy(through(0xe6d3bf,0xd9a98a,0x595481,u))
+  sky.intensity=(1.31+(.39-1.31)*u)*(1-.12*max(wet,mist))
+  sun.color.copy(through(0xffeed2,0xffa062,0x9cbfff,u));sun.intensity=(2.48+(.46-2.48)*u)*(1-.62*max(wet,mist*.8))
   for(const [k,m] of Object.entries(materials)){
-    m.emissive.set(0);m.color.set(0xffffff)
-    if(k==='backdrop'){m.emissive.set(0xffdbb4);m.emissiveIntensity=b?1.8:1.14}
-    if(k==='shopGlass'&&b)m.color.set(0x132541)
-    if(k==='display'){m.emissive.set(0xffffff);m.emissiveIntensity=b?1.65:.68}
-    if(k==='paving'&&b){m.emissive.set(0x161924);m.emissiveIntensity=1}
-    if(k==='ice'&&b){m.emissive.set(0xa6dbff);m.emissiveIntensity=1.55}
-    if(k==='diamond'){m.emissive.set(0xe1faff);m.emissiveIntensity=b?1.36:.19}
-    if(b){
-      if(k==='shed'){m.emissive.set(0xe5f8ff);m.emissiveIntensity=.56}
-      if(k==='wall'||k==='village'||k==='glass'){m.emissive.set(0xffffff);m.emissiveIntensity=k==='glass'?.91:.69}
-      if(k==='light'){m.emissive.set(0xffb444);m.emissiveIntensity=1.58}
-      if(k==='road'){m.emissive.set(0x24202a)}
-      if(k==='line'){m.emissive.set(0xffdfad);m.emissiveIntensity=.10}
-      if(k==='grove')m.emissive.set(0x08120e)
-      if(k==='water'){m.color.set(0x548eca);m.emissive.set(0x082643)}
-    }else if(k==='light')m.color.set(0xfdf0e0)
+    const w=SKYLIT.has(k)?u:lamps,[de,di,dc]=looks(k,false),[ne,ni,nc]=looks(k,true)
+    m.emissive.copy(blend(de,ne,w));m.color.copy(blend(dc,nc,w))
+    if(di!==undefined||ni!==undefined)m.emissiveIntensity=(di??ni)+((ni??di)-(di??ni))*w
+    if(wet&&(k==='road'||k==='paving'||k==='line'))m.color.multiplyScalar(.7)
   }
+  sunDip=Math.sin(u*Math.PI)
+  skyPosition(true)
   needs=true;updateMini()
 }
+function lighting(b){duskRun=null;shade(b?1:0)}
+// Dusk: from golden hour to night in about fifty seconds.
+function startDusk(){duskRun={t0:performance.now(),from:.3,ms:50000};shade(.3)}
+$('dusk').onclick=startDusk
 $('day').onclick=()=>lighting(false);$('night').onclick=()=>lighting(true)
 // Reference points use the same projector as the map mesh. See catalog.js.
 const {points,streets,allPoints,streetView}=buildPlaces(d,basePlaces,districtPlaces)
@@ -229,28 +266,102 @@ const avenue=streetCamera(stage,cam,controls,icon,()=>{needs=true},()=>{
   avenue.close();cancel();clearSelection();view('')
   set({x,z,ty:12,dist:mq()?676:448,elev:.76,yaw:-.43})
 })
-// Free walking. Walls are indexed once per town, a slice per frame while the
-// walker stands still; the first step finishes the index if it is not done.
+// Street level. Walls and floors are indexed once per town, a slice per
+// frame; walking and driving wait until the index is complete.
 const walls=complete=>{
   wallBuild||=wallBuilder(staticMeshes)
-  if(complete)wallBuild.step()
+  if(!wallReady&&wallPrev)return wallPrev.cells
+  if(complete&&!wallReady)wallReady=wallBuild.step()
   return wallBuild.cells
 }
-const walk=walker({stage,cam,controls,scene,mobile,town:()=>d,walls,redraw:()=>{needs=true},exit:()=>leaveWalk()})
-function startWalk(){
-  if(aerial||d.year<2025)return
-  stopYears();cancel();clearSelection();view('')
+const crowd=makeCrowd(scene),sound=streetSound()
+let rain=null
+const walk=walker({stage,cam,controls,scene,mobile,town:()=>d,walls,
+  floors:()=>wallReady?wallBuild.floors:wallPrev?.floors||null,ready:()=>wallReady||!!wallPrev,
+  others:()=>traffic?.nearby||[],
+  step:(kind,amount)=>kind==='foot'?sound.foot(amount):sound.hit(amount),
+  redraw:()=>{needs=true},exit:()=>leaveWalk()})
+function startWalk(driving=false){
+  if(aerial)return
+  cancel();clearSelection();view('')
   if(document.body.classList.contains('clean'))clean()
   const p=pose()
-  walk.open(p.x,p.z,-p.yaw);skyPosition(true)
+  crowd.reset(d,QUALITY[quality].crowd)
+  walk.open(p.x,p.z,-p.yaw,driving===true);skyPosition(true)
+  sound.start();syncStreetHud()
 }
 function leaveWalk(){
   if(!walk.active)return
   const [x,z,yaw]=walk.position
-  walk.close();view('')
+  if(playing)stopYears()
+  walk.close();crowd.reset(d,0);view('')
+  if(traffic)traffic.player=null
+  sound.mute(true);soundOn=true
   set({x,z,ty:0,dist:mq()?420:300,elev:.62,yaw:-yaw});skyPosition(true)
 }
-$('stroll').onclick=startWalk
+// Street HUD: year travel, weather, sound and picture quality.
+let soundOn=true
+const WEATHER={clear:'晴',rain:'雨',fog:'雾'},LEVEL={high:'高',mid:'中',low:'低'}
+function syncStreetHud(){
+  $('walkYear').textContent=(playing?'年份穿越 · ':'')+d.year+' 年'
+  $('walkTravel').textContent=playing?'停止穿越':'年份穿越'
+  $('walkWeather').textContent='天气：'+WEATHER[weather]
+  $('walkSound').textContent=soundOn?'声音：开':'声音：关'
+  $('walkQuality').textContent='画质：'+LEVEL[quality]
+  pressed('walkTravel',playing)
+}
+function travel(){
+  if(playing){stopYears();syncStreetHud();return}
+  $('cycle').onclick()
+  syncStreetHud()
+}
+function setWeather(w){
+  weather=w
+  if(rain){rain.dispose();rain=null}
+  if(w==='rain')rain=rainField(scene,QUALITY[quality].rain)
+  shade(dusk);syncStreetHud()
+}
+function setQuality(q,auto=false){
+  quality=q
+  const Q=QUALITY[q]
+  r.setPixelRatio(min(devicePixelRatio,Q.ratio));r.setSize(innerWidth,innerHeight,false)
+  sun.castShadow=Q.shadow>0
+  if(Q.shadow&&sun.shadow.mapSize.x!==Q.shadow){sun.shadow.mapSize.setScalar(Q.shadow);sun.shadow.map?.dispose();sun.shadow.map=null}
+  r.shadowMap.needsUpdate=true
+  if(walk.active)crowd.reset(d,Q.crowd)
+  if(weather==='rain')setWeather('rain')
+  syncStreetHud();needs=true
+  if(auto)note('画面较卡，画质已自动调为「'+LEVEL[q]+'」')
+}
+let noteTimer=0
+function note(text){$('walkNote').textContent=text;$('walkNote').hidden=false;clearTimeout(noteTimer);noteTimer=setTimeout(()=>{$('walkNote').hidden=true},3500)}
+$('walkTravel').onclick=travel
+$('walkWeather').onclick=()=>setWeather(weather==='clear'?'rain':weather==='rain'?'fog':'clear')
+$('walkSound').onclick=()=>{soundOn=!soundOn;sound.start();sound.mute(!soundOn);syncStreetHud()}
+$('walkQuality').onclick=()=>setQuality(quality==='high'?'mid':quality==='mid'?'low':'high')
+// Sound levels from what is around the player.
+const shops=allPoints.filter(p=>['商场','市场'].includes(p.category))
+function listen(){
+  const [x,z]=walk.position
+  let cars=0
+  for(const [cx,cz] of traffic?.nearby||[])cars+=1/(1+hypot(cx-x,cz-z)/10)
+  let music=0
+  for(const p of shops)if(isPresent(p))music=max(music,1-hypot(p.x-x,p.z-z)/170)
+  sound.update({traffic:cars/3,crowd:crowd.around(x,z,28)/10,music:music*(night?1:.55)*(weather==='rain'?.5:1),
+    rain:weather==='rain'?1:0,engine:walk.mode==='car'?walk.speed:null,throttle:walk.mode==='car'&&walk.moving?1:0})
+}
+// Drop a quality level if street level runs below about 24 frames a second.
+let frames=0,frameStart=0
+function watchSpeed(t){
+  if(!frameStart){frameStart=t;frames=0;return}
+  frames++
+  if(t-frameStart<5000)return
+  const fps=frames*1000/(t-frameStart)
+  frameStart=t;frames=0
+  if(fps<24&&quality!=='low'&&!autoLowered){autoLowered=quality==='mid';setQuality(quality==='high'?'mid':'low',true)}
+}
+let autoLowered=false
+$('stroll').onclick=()=>startWalk()
 const easing=t=>t*t*(3-2*t)
 function fly(to,ms=1150){
   let from=pose(),dy=to.yaw-from.yaw
@@ -417,8 +528,11 @@ controls.addEventListener('change',()=>needs=true)
 document.addEventListener('keydown',e=>{
   if(document.activeElement===q||$('info').open||$('changesList').open)return
   if(walk.active){
-    if(e.key.toLowerCase()==='h')clean()
+    const k=e.key.toLowerCase()
+    if(k==='h')clean()
+    else if(k==='y')travel()
     else walk.key(e)
+    sound.start()
     return
   }
   if(avenue.active&&e.key.toLowerCase()!=='h'){
@@ -585,21 +699,22 @@ function syncTime(){
   $('tour').hidden=aerial||d.year<2015
   $('dock').hidden=aerial||d.year<2015
   syncDetailButtons()
-  $('day').disabled=$('night').disabled=aerial
+  $('day').disabled=$('night').disabled=$('dusk').disabled=aerial
   $('plan').disabled=aerial
   $('lanes').hidden=aerial||d.year!==2026||!d.lanes?.length
-  $('stroll').hidden=aerial||d.year<2025
-  if(walk.active&&(aerial||d.year<2025))leaveWalk()
+  $('stroll').hidden=aerial
+  if(walk.active&&aerial)leaveWalk()
+  if(walk.active)syncStreetHud()
   $('aerial').textContent=aerial?'三维图':'卫星图';pressed('aerial',aerial)
   $('matches').hidden=true
   city.visible=!aerial;photo.visible=aerial
   if(aerial)showImage()
-  else if(loadedYear!==d.year){install();lighting(night);skyPosition(true)}
+  else if(loadedYear!==d.year){install();shade(dusk);skyPosition(true)}
   if(pondIndex>=0)describePond()
   refreshMini();needs=true
 }
 function stopYears(){
-  playing=false;$('cycle').innerHTML=icon('play');pressed('cycle',false)
+  playing=false;if(walk?.active)syncStreetHud();$('cycle').innerHTML=icon('play');pressed('cycle',false)
   $('cycle').setAttribute('aria-label','按年份播放')
 }
 function chooseYear(year,auto=false){
@@ -609,7 +724,7 @@ function chooseYear(year,auto=false){
   if(pondIndex<0&&!stop)clearSelection()
   d=townAt(source,year)
   syncTime()
-  if(playing)nextYear=performance.now()+3300
+  if(playing)nextYear=performance.now()+(walk.active?7000:3300)
 }
 for(const year of years){
   const b=document.createElement('button');b.textContent=year;b.onclick=()=>chooseYear(year);$('years').append(b)
@@ -618,7 +733,7 @@ $('cycle').onclick=()=>{
   if(playing){stopYears();return}
   playing=true;pressed('cycle',true);$('cycle').innerHTML=icon('stop');$('cycle').setAttribute('aria-label','停止年份播放')
   chooseYear(d.year===2026?2000:years[years.indexOf(d.year)+1],true)
-  nextYear=performance.now()+3300
+  nextYear=performance.now()+(walk.active?7000:3300)
 }
 function flatControls(on){
   controls.enableRotate=!on
@@ -830,8 +945,10 @@ function openLocation(){
   }
 }
 openLocation()
-if(endpoint.has('walk')&&!aerial&&d.year>=2025)startWalk()
+if((endpoint.has('walk')||endpoint.has('drive'))&&!aerial)startWalk(endpoint.has('drive'))
+if(['rain','fog'].includes(endpoint.get('weather')))setWeather(endpoint.get('weather'))
 if(endpoint.get('light')==='night')lighting(true)
+if(endpoint.get('light')==='dusk')startDusk()
 const preset=stops.find(s=>s[0]===endpoint.get('focus'))
 if(preset)compare(preset,true)
 if(endpoint.has('pond'))nextPond(max(0,min(referencePoints.length-1,(parseInt(endpoint.get('pond'))||1)-1)))
@@ -850,8 +967,21 @@ function loop(t){
   if(document.hidden||mobile&&t-lastDraw<30)return
   const dt=min(.1,(t-(lastTick||t))/1000);lastTick=t
   const low=avenue.active||walk.active
-  if(walk.active){walls(false);wallBuild.step(8)}
-  if(walk.update(dt))needs=true
+  if(duskRun){
+    const f=min(1,(t-duskRun.t0)/duskRun.ms),u=duskRun.from+(1-duskRun.from)*f
+    if(f>=1){duskRun=null;shade(1)}
+    else if(abs(u-dusk)>.004)shade(u)
+  }
+  if(walk.active){
+    walls(false)
+    if(!wallReady){wallReady=wallBuild.step(wallPrev?8:14);if(wallReady)wallPrev=null}
+    if(walk.update(dt))needs=true
+    if(traffic)traffic.player=walk.blockers
+    const [x,z]=walk.position
+    if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null))needs=true
+    listen();watchSpeed(t)
+  }else frameStart=0
+  if(rain){rain.update(t,cam,walk.active||avenue.active||pose().dist<600?1:0);needs=true}
   if(playing&&t>=nextYear){
     if(d.year===2026)stopYears()
     else chooseYear(years[years.indexOf(d.year)+1],true)
@@ -879,6 +1009,9 @@ function loop(t){
     scene.fog.near=134+cam.position.y*.95
     scene.fog.far=(night?1150:1640)+min(530,cam.position.y*3)
   }
+  // Rain and fog close the view in.
+  const mist=weather==='fog'?1:weather==='rain'?.55:0
+  if(mist){scene.fog.near*=1-.85*mist;scene.fog.far*=1-.78*mist}
   if(!aerial&&closeUp&&!flight&&closeUp(focus,p.dist))r.shadowMap.needsUpdate=true
   skyPosition()
   reflect(avenue.keyName==='villa',night,materials.water)

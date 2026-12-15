@@ -4,7 +4,8 @@
 // and checks that the scene renders, search works and no errors are logged.
 // It then opens the documented share links (places, lanes, ponds, houses,
 // comparisons, street views) and checks that each one shows its panel, and
-// that walk mode starts from ?walk=1, switches view with V and exits on Esc.
+// that walk mode starts from ?walk=1, switches view with V and exits on Esc,
+// and that driving, rain, dusk and year travel start from their links and keys.
 // Set SMOKE_STATE=work/state.json to save what each link displayed, so that
 // two builds can be compared before and after a refactor.
 import {createServer} from 'node:http'
@@ -88,6 +89,24 @@ try{
   if(await page.locator('#walkView').innerText()===before)throw Error('V did not switch the walking view')
   await page.keyboard.press('Escape');await page.waitForTimeout(500)
   if(await walking())throw Error('Esc did not leave walk mode')
+  // Driving at dusk in the rain: accelerate, brake, travel through a year,
+  // get out and leave.
+  await page.goto(url+'?place=星光联盟&drive=1&weather=rain&light=dusk',{waitUntil:'load',timeout:120000})
+  const driving=()=>page.evaluate(()=>document.body.classList.contains('driving'))
+  await page.waitForFunction(()=>document.body.classList.contains('driving'),null,{timeout:120000}).catch(()=>{})
+  if(!await driving())throw Error('?drive=1 did not start driving')
+  if(!(await page.locator('#walkWeather').innerText()).includes('雨'))throw Error('?weather=rain was not applied')
+  if(await page.locator('#dusk').getAttribute('aria-pressed')!=='true')throw Error('?light=dusk was not applied')
+  await page.keyboard.down('w');await page.waitForTimeout(2500);await page.keyboard.up('w')
+  if(!/^[1-9]\d* km\/h$/.test(await page.locator('#walkSpeed').innerText()))throw Error('The car did not move')
+  await page.keyboard.down(' ');await page.waitForTimeout(2500);await page.keyboard.up(' ')
+  await page.keyboard.press('y')
+  if(!(await page.locator('#walkYear').innerText()).includes('穿越'))throw Error('Y did not start year travel')
+  await page.keyboard.press('y')
+  await page.keyboard.press('f');await page.waitForTimeout(500)
+  if(await driving())throw Error('F did not get out of the car')
+  await page.keyboard.press('Escape');await page.waitForTimeout(500)
+  if(await walking())throw Error('Esc did not leave street level')
   await page.goto(url,{waitUntil:'load',timeout:120000})
   for(const word of ['海洲','万科','中兴大道']){
     await page.fill('#query',word)

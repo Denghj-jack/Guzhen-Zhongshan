@@ -3,7 +3,7 @@
 import * as T from 'three'
 import {isAvenue} from './streets.js'
 
-const {min,max,hypot,round}=Math
+const {min,max,hypot,round,abs}=Math
 const colours=[0xfafaf5,0xe9eff0,0xf8f6eb,0xdfe5eb,0xbfc6c7,0xb2bfca,0x7d8c92,0x485560,
   0x222831,0x242a2f,0x253e61,0xb52f29,0x277e83,0xe9b448,0x91b6b3].map(c=>new T.Color(c))
 
@@ -105,7 +105,7 @@ function lanePath(a,offset,piers,turn){
   return points
 }
 
-function makeLanes(d){
+export function makeLanes(d){
   let seed=785
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const lanes=[],piers=[],rail=d.rail
@@ -137,9 +137,11 @@ function makeLanes(d){
       const sphere=bounds.getBoundingSphere(new T.Sphere());sphere.radius+=18
       for(let j=0;j<count;j++){
         const r=random(),kind=r<.52?0:r<.81?1:r<.94||w<6||fraction<0?2:4
-        cars.push({at:(j+phase+.55*random())*length/count,
+        cars.push({at:(j+phase+.55*random())*length/count,v:speed,
           kind,id:Math.floor(random()*32),color:colours[Math.floor(random()*(kind>=2?7:colours.length))],size:.94+random()*.1})
       }
+      for(const car of cars)car.at%=length
+      cars.sort((a,b)=>a.at-b.at)
       lanes.push({p,reverse,length,speed,cars,sphere,k})
     }
   }
@@ -167,7 +169,7 @@ function panels(){
   return {face,finish}
 }
 
-function vehicle(kind){
+export function vehicle(kind){
   const paint=panels(),trim=panels(),truck=kind===4,van=kind===2||truck,suv=kind===1,simple=kind===3
   const h=van?2.07:suv?1.74:1.51,belt=van?1.12:suv?.99:.9
   const white=0xffffff,tyre=0x1b2026,chrome=0xc6cdd1
@@ -387,8 +389,13 @@ export function createTraffic(scene,d,mobile){
   // Headlights, projection and contact shadow all follow the same transforms.
   contact.instanceMatrix=pools.instanceMatrix=lamp.instanceMatrix
   const plates=numberPlates(scene)
-  let last=-Infinity,shown=false
-  return function traffic(t,cam,focus,night,changed){
+  let last=-Infinity,shown=false,clock=0
+  const near=[]
+  traffic.nearby=near;traffic.player=null
+  return traffic
+  function traffic(t,cam,focus,night,changed){
+    const dt=min(.25,max(0,(t-(clock||t))*.001));clock=t
+    simulateLanes(lanes,dt,traffic.player,near)
     const dist=cam.position.distanceTo(focus)
     if(dist>6000){
       if(!shown)return false
@@ -404,29 +411,14 @@ export function createTraffic(scene,d,mobile){
     plates?.reset()
     for(const ob of batches)ob.count=0
     lamps.color.set(night?0xffffff:0xbec6c9)
-    for(const {p,cars,sphere,speed,length,reverse,k} of lanes){
+    for(const {p,cars,sphere,length,reverse,k} of lanes){
       if(!clip.intersectsSphere(sphere))continue
-      const distance=t*.001*speed
       for(const car of cars){
-        let s=(distance+car.at)%length
-        if(reverse)s=length-s
-        let j=0
-        while(p[j+1].s<s)j++
-        const a=p[j],f=s-a.s,x=a.x+a.dx*f,z=a.z+a.dz*f
+        const [x,z,dx,dz]=placeCar(p,car.at,length,reverse)
         bounds.center.set(x,1,z)
         if(!clip.intersectsSphere(bounds))continue
         const range=bounds.center.distanceTo(cam.position)
         if(range>dist+2900)continue
-        let dx=a.dx,dz=a.dz
-        // Blend headings through bends without cutting across the kerb.
-        const tail=p[j+1].s-s
-        const other=f<2.4?p[j-1]:tail<2.4?p[j+1]:null
-        if(other&&other.dx!==undefined){
-          const u=(1-min(f,tail)/2.4)*.5
-          dx+=(other.dx-dx)*u;dz+=(other.dz-dz)*u
-          const n=hypot(dx,dz)||1;dx/=n;dz/=n
-        }
-        if(reverse){dx=-dx;dz=-dz}
         const near=models[car.kind]
         const {a:body,b:trim}=range<(mobile?550:760)&&near.a.count<near.n?near:models[3]
         const scale=car.size*(1+min(.32,max(0,(range-550)*.0001)))
@@ -452,4 +444,56 @@ export function createTraffic(scene,d,mobile){
     shown=lamp.count>0
     return redraw
   }
+}
+
+// Each car keeps its own place and speed along its lane. Cars follow the
+// one ahead and stop for anything in `traffic.player` (a list of {x, z, r}:
+// the walker or the driven car, and a parked car) standing in their lane.
+// Cars near the first of them are listed in `traffic.nearby` as
+// [x, z, dx, dz, speed] for collisions and sound.
+export function simulateLanes(lanes,dt,blockers,near=[]){
+  near.length=0
+  const me=blockers?.[0]
+  for(const lane of lanes){
+    const {p,cars,length,speed,reverse,sphere}=lane
+    const close=me&&hypot(me.x-sphere.center.x,me.z-sphere.center.z)<sphere.radius+25
+    for(let i=0;i<cars.length;i++){
+      const car=cars[i],ahead=cars[(i+1)%cars.length]
+      let gap=cars.length>1?(ahead.at-car.at+length)%length-5.2:Infinity
+      const [x,z,dx,dz]=close?placeCar(p,car.at,length,reverse):placed
+      if(close&&abs(me.x-x)<90&&abs(me.z-z)<90){
+        for(const b of blockers){
+          const ox=b.x-x,oz=b.z-z,along=ox*dx+oz*dz,side=abs(ox*dz-oz*dx)
+          if(along>0&&along<22&&side<b.r+1.15)gap=min(gap,along-b.r-2.6)
+        }
+        if(abs(me.x-x)<60&&abs(me.z-z)<60)near.push([x,z,dx,dz,car.v])
+      }
+      const want=max(0,min(speed,(gap-2)*.9))
+      car.v+=max(-9*dt,min(2.6*dt,want-car.v))
+      if(gap<.3)car.v=0
+    }
+    for(const car of cars)car.at=(car.at+car.v*dt)%length
+  }
+  return near
+}
+
+// Position and heading of a car `at` metres along a lane.
+const placed=[0,0,0,0]
+function placeCar(p,at,length,reverse){
+  const s=reverse?length-at:at
+  let lo=0,hi=p.length-2
+  while(lo<hi){const mid=(lo+hi+1)>>1;if(p[mid].s<=s)lo=mid;else hi=mid-1}
+  const j=lo,a=p[j],f=s-a.s
+  let dx=a.dx,dz=a.dz
+  // Blend headings through bends without cutting across the kerb.
+  const tail=p[j+1].s-s
+  const other=f<2.4?p[j-1]:tail<2.4?p[j+1]:null
+  if(other&&other.dx!==undefined){
+    const u=(1-min(f,tail)/2.4)*.5
+    dx+=(other.dx-dx)*u;dz+=(other.dz-dz)*u
+    const n=hypot(dx,dz)||1;dx/=n;dz/=n
+  }
+  placed[0]=a.x+a.dx*f;placed[1]=a.z+a.dz*f
+  placed[2]=reverse?-dx:dx;placed[3]=reverse?-dz:dz
+  return placed
 }

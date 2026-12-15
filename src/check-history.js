@@ -14,7 +14,12 @@ import {estateIDs,residences} from './estates.js'
 import {homeYears} from './homes.js'
 import {districtHomes,workshops,replacements} from './districts.js'
 import {buildPlaces,isPresent,displayName,contains,STREET_VIEW} from './catalog.js'
-import {wallIndex,collide,clearance,nearestRoad,RADIUS} from './walk.js'
+import {wallIndex,wallBuilder,floorAt,collide,clearance,nearestRoad,RADIUS} from './walk.js'
+import {personGeometry,stepPhase} from './person.js'
+import {makeLanes,simulateLanes} from './traffic.js'
+import {car} from './drive.js'
+import {pavements} from './crowd.js'
+import {QUALITY,chooseQuality} from './quality.js'
 const read=path=>JSON.parse(readFileSync(path,'utf8'))
 const raw=read('data/model.json'),timeline=read('data/history/timeline.json')
 raw.timeline=timeline
@@ -119,9 +124,66 @@ test('街头漫步：墙体碰撞与道路定位',()=>{
   const town=townAt(raw,2026),star=town.landmarks['星光联盟']
   const [rx,rz,,name,dist]=nearestRoad(town,star[0],star[1],true)
   assert(Number.isFinite(rx+rz)&&name&&dist<200,name+' '+dist)
-  // The real town yields thousands of wall segments.
-  const walls=wallIndex(makeModel(town))
-  assert(walls.size>10000,String(walls.size))
+  // The real town yields thousands of wall segments, and the road surface
+  // beside Star Alliance is found about 0.7 m up.
+  const build=wallBuilder(makeModel(town,true))
+  while(!build.step(50));
+  assert(build.cells.size>10000,String(build.cells.size))
+  const ground=floorAt(build.floors,rx,rz)
+  assert(ground>.4&&ground<1,String(ground))
+  // Pavements for the crowd run beside the wider roads, mostly clear of walls.
+  const {lines}=pavements(town)
+  let clear=0,tried=0
+  for(const line of lines.slice(0,200)){
+    const [px,pz]=[line.pts[0],line.pts[1]],[cx,cz]=collide(build.cells,px,pz,0,0,.35)
+    tried++;if(Math.hypot(cx-px,cz-pz)<.02)clear++
+  }
+  assert(lines.length>300&&clear>tried*.6,lines.length+' '+clear+'/'+tried)
+})
+
+test('街头人物、车流与驾驶',()=>{
+  // People are about 1.74 m tall, stand on y = 0 and hang every vertex from a joint.
+  for(let style=0;style<4;style++){
+    const g=personGeometry(style)
+    g.computeBoundingBox()
+    const box=g.boundingBox
+    assert(box.min.y>-.01&&box.min.y<.02&&box.max.y>1.7&&box.max.y<1.8,style+' '+box.min.y+' '+box.max.y)
+    const joints=new Set(g.attributes.joint.array)
+    for(let j=0;j<=8;j++)assert(joints.has(j),'joint '+j)
+  }
+  // A full stride (two steps) covers about 1.45 m at walking pace.
+  assert(Math.abs(stepPhase(0,1.45,1)-2*Math.PI)<1e-9)
+  // Cars stop for someone standing in their lane, then drive on.
+  const town=townAt(raw,2026),lanes=makeLanes(town)
+  const lane=lanes.find(l=>l.cars.length>2&&l.length>300),first=lane.cars[0]
+  const ahead=[...Array(1)].map(()=>{
+    const p=lane.p,s=lane.reverse?lane.length-first.at-30:first.at+30
+    let j=0;while(j<p.length-2&&p[j+1].s<s)j++
+    return {x:p[j].x+p[j].dx*(s-p[j].s),z:p[j].z+p[j].dz*(s-p[j].s),r:.6}
+  })
+  for(let i=0;i<120;i++)simulateLanes([lane],.1,ahead)
+  assert(first.v<.5,'car should stop, v='+first.v)
+  const near=simulateLanes([lane],.1,ahead)
+  assert(near.length>0)
+  for(let i=0;i<80;i++)simulateLanes([lane],.1,null)
+  assert(first.v>lane.speed*.7,'car should move on, v='+first.v)
+  // Driving: a car gets up to speed, turns right on D and stops at a wall.
+  const c=car();c.place(0,0,0)
+  for(let i=0;i<100;i++)c.step(.05,{throttle:1,steer:0},null,null,[])
+  assert(c.v>11&&c.z<-30,c.v+' '+c.z)
+  const before=c.yaw
+  for(let i=0;i<20;i++)c.step(.05,{throttle:1,steer:1},null,null,[])
+  assert(c.yaw>before+.2)
+  const pos=[],ind=[]
+  pos.push(-20,0,-8,20,0,-8,20,3,-8,-20,3,-8);ind.push(0,1,2,0,2,3)
+  const wall=wallIndex([{name:'w',kind:'wall',pos:new Float32Array(pos),ind:new Uint32Array(ind)}])
+  const d=car();d.place(0,10,0)
+  for(let i=0;i<120;i++)d.step(.05,{throttle:1,steer:0},wall,null,[])
+  assert(d.z>-8+2.2&&d.v<5,d.z+' '+d.v)
+  // Phones start one quality level down; the URL can ask for any level.
+  assert.equal(chooseQuality(null,true),'mid');assert.equal(chooseQuality(null,false),'high')
+  assert.equal(chooseQuality('low',false),'low')
+  assert(QUALITY.low.crowd<QUALITY.mid.crowd&&QUALITY.mid.crowd<QUALITY.high.crowd)
 })
 
 // 2026 年先后检查两次：第二次模拟从其他年份切回，网格规模必须一致。

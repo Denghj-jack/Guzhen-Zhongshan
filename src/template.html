@@ -225,6 +225,18 @@ button:disabled{opacity:.48;cursor:default}
 #walkStick span{position:absolute;left:37px;top:37px;width:50px;height:50px;border-radius:50%;background:#fffffff0;box-shadow:0 2px 8px #0005;pointer-events:none}
 @media(pointer:coarse){.onWalk #walkStick{display:block}#walkHint .keys{display:none}#walkHint .touch{display:inline}}
 #walkHint .touch{display:none}
+.driving #walkHint .foot,#walkHint .car{display:none!important}
+.driving #walkHint .keys.car{display:inline!important}
+@media(pointer:coarse){.driving #walkHint .keys.car{display:none!important}.driving #walkHint .touch.car{display:inline!important}}
+#walkDrive{top:calc(var(--margin) + 114px);left:var(--margin)}
+#walkYear{position:absolute;top:calc(var(--margin) + 40px);left:50%;transform:translateX(-50%);color:#fff;font-size:13px;letter-spacing:2px;text-shadow:0 1px 6px #000c;pointer-events:none;white-space:nowrap}
+#walkTools{position:absolute;right:var(--margin);top:calc(var(--margin) + 66px);display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#walkTools .panel{position:static;height:37px;padding:0 13px;font-size:13px}
+#walkTravel[aria-pressed=true]{background:#1d3a44;color:#fff}
+#walkSpeed{display:none;position:absolute;right:calc(var(--margin) + 6px);bottom:calc(46px + env(safe-area-inset-bottom));color:#fff;font:700 30px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;text-shadow:0 2px 10px #000b}
+.driving #walkSpeed{display:block}
+#walkNote{position:absolute;top:34%;left:50%;transform:translateX(-50%);margin:0;padding:9px 16px;border-radius:10px;background:#0c1b24d9;color:#fff;font-size:14px}
+@media(max-width:680px){#walkTools{top:calc(var(--margin) + 58px);gap:6px}#walkTools .panel{height:32px;padding:0 9px;font-size:12px}#walkPlace{font-size:19px;top:calc(var(--margin) + 52px)}#walkYear{top:calc(var(--margin) + 80px)}#walkDrive{top:calc(var(--margin) + 104px)}}
 @media(max-width:900px){#walkPlace{top:calc(var(--margin) + 64px);font-size:19px;letter-spacing:2px}.onWalk #mini{display:none}}
 #walk{display:none}
 .onStreet #walk{display:block}
@@ -331,9 +343,14 @@ button:disabled{opacity:.48;cursor:default}
 <section id="walkHud" aria-label="街头漫步">
   <button id="walkExit" class="panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 5-7 7 7 7M6 12h15"/></svg>返回地图</button>
   <button id="walkView" class="panel" title="切换第一 / 第三人称（V）">第三人称</button>
+  <button id="walkDrive" class="panel" title="上车或下车（F）">开车</button>
   <div id="walkPlace" aria-live="polite"></div>
+  <div id="walkYear"></div>
+  <div id="walkTools"><button id="walkTravel" class="panel" title="跟着年份穿越 2000–2026（Y）">年份穿越</button><button id="walkWeather" class="panel">天气：晴</button><button id="walkSound" class="panel">声音：开</button><button id="walkQuality" class="panel">画质：高</button></div>
+  <div id="walkSpeed">0 km/h</div>
+  <p id="walkNote" hidden></p>
   <div id="walkStick" aria-label="移动摇杆"><span></span></div>
-  <p id="walkHint"><span class="keys">W A S D 行走 · Shift 奔跑 · Q / E 或拖动转头 · V 切换视角 · Esc 返回</span><span class="touch">左下摇杆行走，推到底奔跑 · 拖动画面转头</span></p>
+  <p id="walkHint"><span class="keys foot">W A S D 行走 · Shift 奔跑 · Q / E 或拖动转头 · V 切换视角 · F 开车 · Y 年份穿越 · Esc 返回</span><span class="keys car">W 油门 · S 刹车 / 倒车 · A / D 转向 · 空格 手刹 · 拖动看四周 · V 切换视角 · F 下车 · Esc 返回</span><span class="touch foot">左下摇杆行走，推到底奔跑 · 拖动画面转头</span><span class="touch car">摇杆上推加速、下拉刹车，左右转向</span></p>
 </section>
 
 <button id="brand" class="panel" title="返回初始视角">
@@ -343,7 +360,7 @@ button:disabled{opacity:.48;cursor:default}
 <nav id="filters" aria-label="地点分类"><button>全部</button><button>商场</button><button>楼盘</button><button>其他</button><button>道路</button><button>海洲</button><button>曹步</button></nav>
 <div id="resultList"></div></div></div>
 <div class="panel" id="view"><button id="home" aria-pressed="true"><i data-ic="cube"></i>核心区</button><button id="all"><i data-ic="extent"></i>全镇</button><button id="plan"><i data-ic="map"></i>俯视</button><button id="stroll" title="在街上自由行走"><i data-ic="walk"></i>漫步</button></div>
-<div class="panel" id="lighting"><button id="day" aria-pressed="true"><i data-ic="sun"></i>日景</button><button id="night"><i data-ic="moon"></i>夜景</button><div class="split"></div><button id="about" title="操作与数据来源" aria-label="操作与数据来源"><i data-ic="info"></i></button></div>
+<div class="panel" id="lighting"><button id="day" aria-pressed="true"><i data-ic="sun"></i>日景</button><button id="dusk" title="从黄昏到入夜，路灯渐亮"><i data-ic="dusk"></i>黄昏</button><button id="night"><i data-ic="moon"></i>夜景</button><div class="split"></div><button id="about" title="操作与数据来源" aria-label="操作与数据来源"><i data-ic="info"></i></button></div>
 <div class="panel" id="mini"><canvas id="map" width="297" height="483" aria-label="全镇定位图，单击切换区域"></canvas><span>古镇镇</span></div>
 <div id="side">
 <button id="compass" class="panel" title="朝北" aria-label="朝北"><svg id="north" viewBox="0 0 40 40" fill="currentColor"><text x="20" y="10" text-anchor="middle" font-size="10" font-weight="700">N</text><path d="M20 12 26 31 20 27 14 31Z" fill="#e45e3b"/><path d="M20 12 20 27 14 31Z" fill="#a63020"/></svg></button>
