@@ -44,7 +44,7 @@ profiles = " · ".join(
 link = (
     '<p><a href="guzhen-data.zip" download>下载地图数据、来源说明与许可</a>（ZIP）</p>'
     f'<p><a href="{repo}" target="_blank" rel="noopener">GitHub 源码</a> · '
-    f'<a href="{repo}/issues/new?template=map-correction.md" target="_blank" rel="noopener">提交地图纠错</a></p>'
+    f'<a href="{repo}/issues/new?template=map-correction.yml" target="_blank" rel="noopener">提交地图纠错</a></p>'
     f'<p><a href="{repo}/discussions" target="_blank" rel="noopener">街坊讨论区</a> · '
     f'<a href="{repo}/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">参与共建</a></p>'
     '<details id="contributors"><summary>地图贡献者</summary>'
@@ -58,6 +58,8 @@ docs.mkdir(exist_ok=True)
 (docs / ".nojekyll").touch()
 (docs / "index.html").write_bytes(page)
 (docs / "guzhen-data.zip").write_bytes(payload.getvalue())
+# 社交平台分享卡片用的预览图，对应 template.html 里的 og:image。
+(docs / "preview.jpg").write_bytes((root / "data" / "备用视图" / "1.jpg").read_bytes())
 with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=9) as site:
     site.writestr("index.html", page)
     site.writestr("guzhen-data.zip", payload.getvalue(), compress_type=ZIP_STORED)

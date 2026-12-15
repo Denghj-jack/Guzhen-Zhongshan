@@ -31,6 +31,12 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test all years and 3D geometry
         run: npm test
+      - name: Check estimated lanes against the 2026 scene
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" src/lane_obstacles.py
+          "$RUNNER_TEMP/venv/bin/python" src/check_lanes.py
       - name: Collect public contributor names
         if: github.event_name != 'pull_request' && github.repository == 'Blake-Deng/Guzhen-Zhongshan'
         env:

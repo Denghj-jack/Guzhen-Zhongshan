@@ -1,0 +1,58 @@
+name: 地图纠错
+description: 补充或更正古镇的建筑、道路、地点和历史变化
+title: "[地图纠错] "
+labels: ["地图纠错"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        只上传有权公开分享的资料。请先遮挡人脸、车牌和个人联系方式，不要公开住户信息。
+  - type: input
+    id: place
+    attributes:
+      label: 地点
+      description: 地名、附近路口，或从地图复制的「定位链接」。
+      placeholder: 例如：中兴大道与同兴路口，或 https://blake-deng.github.io/Guzhen-Zhongshan/?place=利和中心
+    validations:
+      required: true
+  - type: dropdown
+    id: year
+    attributes:
+      label: 地图上选的年份
+      options: ["2026", "2025", "2020", "2015", "2010", "2005", "2000"]
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 纠错类型
+      options: [建筑或楼盘, 道路或估绘支路, 地名或分类, 首次出现的年份, 其他]
+    validations:
+      required: true
+  - type: input
+    id: lane
+    attributes:
+      label: 路段编号（可选）
+      description: 纠正估绘支路时，点选路段后显示的编号，例如 762。
+  - type: textarea
+    id: seen
+    attributes:
+      label: 现在地图里看到什么？
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际情况是怎样的？
+      description: 请尽量说明信息对应的日期，有公开来源时请附链接，也欢迎标明亲眼所见的时间。
+    validations:
+      required: true
+  - type: textarea
+    id: refs
+    attributes:
+      label: 照片或参考资料（可选）
+  - type: input
+    id: version
+    attributes:
+      label: 地图版本（可选）
+      description: 页面右上角信息按钮里显示的版本，例如 V1.3。

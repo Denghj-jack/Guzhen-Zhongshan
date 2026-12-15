@@ -1,0 +1,3 @@
+# 校验脚本所需（CI 使用）：lane_obstacles.py、check_lanes.py
+# 安装：python3 -m pip install -r requirements.txt
+shapely>=2.1,<3

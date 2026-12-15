@@ -1,0 +1,11 @@
+# 重做数据预处理所需：prepare.py、epochs.py、blocks.py、estates.py、dwellings.py、lanes.py、lane_surface.py、sinolc.py
+# 日常构建不需要。Blender 工程另需独立 Python 3.11 环境安装 bpy==4.5.17（见 README）。
+-r requirements.txt
+numpy>=2.0,<3
+scipy>=1.13,<2
+rasterio>=1.4,<2
+affine>=2.4,<4
+networkx>=3.3,<4
+pillow>=10,<14
+scikit-learn>=1.5,<2
+scikit-image>=0.24,<1

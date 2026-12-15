@@ -6,7 +6,7 @@
 
 ## 发现不准确的地方
 
-欢迎用[地图纠错表单](https://github.com/Blake-Deng/Guzhen-Zhongshan/issues/new?template=map-correction.md) 提交纠错建议，无需写代码。请写明地点、所选年份、地图上看到的情况和建议改法。能提供附近路口、查看链接、资料日期或公开来源，会更方便核对。若页面打不开，请附设备型号、浏览器和复现步骤。
+欢迎用[地图纠错表单](https://github.com/Blake-Deng/Guzhen-Zhongshan/issues/new?template=map-correction.yml) 提交纠错建议，无需写代码。请写明地点、所选年份、地图上看到的情况和建议改法。能提供附近路口、查看链接、资料日期或公开来源，会更方便核对。若页面打不开，请附设备型号、浏览器和复现步骤。
 
 请勿公开住户信息、私人联系方式或可辨认的人脸、车牌。只上传有权公开分享的照片和资料。对于未获转载许可的图片，请提供原网页链接。
 
@@ -33,6 +33,9 @@ npm ci
 npm test
 npm run release
 python3 src/check_release.py
+python3 -m pip install -r requirements.txt
+python3 src/lane_obstacles.py
+python3 src/check_lanes.py
 npm start
 ```
 

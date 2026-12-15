@@ -14,6 +14,6 @@
 
 ## 街坊与资料贡献者
 
-在[地图纠错](https://github.com/Blake-Deng/Guzhen-Zhongshan/issues/new?template=map-correction.md)或[讨论区](https://github.com/Blake-Deng/Guzhen-Zhongshan/discussions)提供线索时，可以写下希望公开使用的昵称和贡献内容。线索被采纳后，维护者可按本人意愿在本节补充署名。也欢迎直接提交补充署名的 PR。
+在[地图纠错](https://github.com/Blake-Deng/Guzhen-Zhongshan/issues/new?template=map-correction.yml)或[讨论区](https://github.com/Blake-Deng/Guzhen-Zhongshan/discussions)提供线索时，可以写下希望公开使用的昵称和贡献内容。线索被采纳后，维护者可按本人意愿在本节补充署名。也欢迎直接提交补充署名的 PR。
 
 不要求实名。请勿填写住址、手机号或他人未经同意的个人资料。[地图数据及影像来源](SOURCES.md)和[第三方软件](THIRDPARTY.txt)另行署名。
