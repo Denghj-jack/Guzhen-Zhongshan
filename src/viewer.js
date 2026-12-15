@@ -27,7 +27,17 @@ import {railTrain} from './train.js'
 import {stops} from './comparisons.js'
 const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round}=Math
 document.querySelectorAll('i[data-ic]').forEach(el=>el.outerHTML=icon(el.dataset.ic))
-const source=JSON.parse(strFromU8(gunzipSync(Uint8Array.from(atob(PACK),c=>c.charCodeAt(0)))))
+// The offline page embeds the gzipped scene as base64 (PACK). The online page
+// fetches the same gzipped bytes from PACK_URL so that the browser can cache
+// them and the HTML stays small. Everything below runs once the scene is read.
+const unpack=bytes=>JSON.parse(strFromU8(gunzipSync(bytes)))
+if(typeof PACK==='string')start(unpack(Uint8Array.from(atob(PACK),c=>c.charCodeAt(0))))
+else fetch(PACK_URL)
+  .then(r=>{if(!r.ok)throw Error('Scene download failed: '+r.status);return r.arrayBuffer()})
+  .then(b=>start(unpack(new Uint8Array(b))))
+  // Rethrow outside the promise so that the page's error handler shows it.
+  .catch(e=>setTimeout(()=>{throw e}))
+function start(source){
 let d=townAt(source,2026)
 $('stats').textContent='镇域模型约 '+d.area+' km²，采用 '+d.count.toLocaleString()+' 个建筑轮廓，另补建住宅组团。'
 const pressed=(id,b)=>$(id).setAttribute('aria-pressed',String(b))
@@ -835,4 +845,5 @@ function loop(t){
   needs=false;lastDraw=t;$('splash').hidden=true
 }
 requestAnimationFrame(loop)
+}
 }

@@ -63,8 +63,8 @@ docs.mkdir(exist_ok=True)
 (docs / "media").mkdir(exist_ok=True)
 for path in media:
     (docs / "media" / path.name).write_bytes(path.read_bytes())
-# 社交平台分享卡片用的预览图，对应 template.html 里的 og:image。
-(docs / "preview.jpg").write_bytes((root / "data" / "备用视图" / "1.jpg").read_bytes())
+# 社交平台分享卡片用的预览图（1200×630，约 180 KB），对应 template.html 里的 og:image。
+(docs / "preview.jpg").write_bytes((root / "data" / "备用视图" / "share.jpg").read_bytes())
 with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=9) as site:
     site.writestr("index.html", page)
     site.writestr("guzhen-data.zip", payload.getvalue(), compress_type=ZIP_STORED)

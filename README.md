@@ -87,7 +87,7 @@ npm start
 - `npm run release` 之后运行 `npm run smoke`，会用本机 Chrome 以软件渲染打开在线版和离线版，检查三维场景、地标搜索和历年卫星图能否加载，截图写到 work 目录。CI 每次也会运行。
 - `npm test` 检查每档影像、地标、路网、住宅、商业和几何坐标，并验证年序回到 2026 后的网格规模。
 - `src/history.js` 装配分年图层，`data/history` 存放时间索引、影像和波段来源。一般构建可直接使用预处理结果。重做遥感分类需按[数据说明](SOURCES.md#分期与图源)准备工作目录后运行 `python3 src/epochs.py`。
-- `npm run web` 只刷新浏览版：dist/index.html 是内嵌全部图片的离线单页；dist/online.html 是在线版，备用图和七期卫星图放在 dist/media，用到时才下载，首次打开约 3.6 MB（离线版约 7.5 MB）。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
+- `npm run web` 只刷新浏览版：dist/index.html 是内嵌全部图片的离线单页；dist/online.html 是在线版，场景数据（scene.bin）、备用图和七期卫星图放在 dist/media：网页约 1.6 MB，场景数据约 1.5 MB 可被浏览器缓存，图片用到时才下载（离线版约 7.5 MB）。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
 - 如需同步生成 Blender 工程，先运行 `npm run build` 生成 GLB，使用独立 Python 3.11 环境安装 `bpy==4.5.17`，再运行 `python src/blender.py`。Blender 工程和预览图是独立文件，修改网页后需按需重新导出。
 - `data/places.json` 存放补充地名、来源与定位范围。`src/centres.js` 定义时代广场、银泉广场和华丰汇。`src/homes.js` 生成新增住宅，`src/traffic.js`、`src/streets.js` 和 `src/glazing.js` 分别控制车流、路面设施和玻璃与招牌。
 - `src/places.js` 定义其余地标体块、屋顶和灯带，`src/model.js` 生成普通建筑和分层网格，`src/viewer.js` 控制镜头、日夜、漫游与交互，`src/catalog.js` 汇总可搜索的地标、地点和道路并处理分年显示与旧名，`src/sky.js`、`src/train.js` 分别绘制天空和城际列车，`src/comparisons.js` 存放「看变化」的对比点，`src/template.html` 管理交互布局。

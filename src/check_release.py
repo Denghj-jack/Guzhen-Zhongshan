@@ -15,12 +15,19 @@ for text in (page, offline):
     for marker in ("/*BUNDLE*/", "<!--DATA_LICENSE-->"):
         if marker in text:
             raise ValueError(f"Unresolved template marker {marker}")
-    match = re.search(r'const PACK="([^"]+)"', text)
-    if not match:
-        raise ValueError("Missing embedded model")
-    scene = json.loads(gzip.decompress(base64.b64decode(match[1], validate=True)))
-    if not scene["build"] or not scene["timeline"]["frames"]:
-        raise ValueError("Missing buildings or historical layers")
+# The offline page embeds the scene; the online page loads the same bytes from media/.
+match = re.search(r'const PACK="([^"]+)"', offline)
+if not match:
+    raise ValueError("Missing embedded model in the offline page")
+packed = base64.b64decode(match[1], validate=True)
+linked = re.search(r'PACK_URL="([^"]+)"', page)
+if not linked or not (site / linked[1]).is_file():
+    raise ValueError("Missing scene file for the online page")
+if (site / linked[1]).read_bytes() != packed:
+    raise ValueError("Online scene file differs from the offline page")
+scene = json.loads(gzip.decompress(packed))
+if not scene["build"] or not scene["timeline"]["frames"]:
+    raise ValueError("Missing buildings or historical layers")
 
 # The offline page carries every image inline; the online page links to media/.
 for name in ("STILLS", "ARCHIVE"):
