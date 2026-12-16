@@ -22,8 +22,8 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
   const el=id=>document.getElementById(id)
   const keys=new Set(),pointers=new Map(),stick={x:0,z:0,id:null}
   const avatar=crowdMesh(scene,1,0),body=carModel(scene),drive=carState()
-  // Third person is the default in the car, first person on foot.
-  const views={foot:false,car:true}
+  // Third person by default, so the walker and the car are in view.
+  const views={foot:true,car:true}
   let active=false,x=0,z=0,y=.65,eyeY=.65,yaw=0,pitch=-.04,fov=68,phase=0,pace=0
   let place='',checked=0,mode='foot',parked=false,settled=false,look=0,chase=0,roadCheck=0,wantCar=false
   const eye=new T.Vector3(),dir=new T.Vector3()
