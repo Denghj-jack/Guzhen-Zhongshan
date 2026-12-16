@@ -2,6 +2,7 @@
 // Z-south metres as the road ribbons. Vehicles face +X in model space.
 import * as T from 'three'
 import {isAvenue} from './streets.js'
+import {light} from './signals.js'
 
 const {min,max,hypot,round,abs}=Math
 const colours=[0xfafaf5,0xe9eff0,0xf8f6eb,0xdfe5eb,0xbfc6c7,0xb2bfca,0x7d8c92,0x485560,
@@ -105,7 +106,9 @@ function lanePath(a,offset,piers,turn){
   return points
 }
 
-export function makeLanes(d){
+// `junctions` are traffic-light approaches (signals.js); lanes that pass a
+// stop line record it so cars wait at red.
+export function makeLanes(d,junctions=[]){
   let seed=785
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const lanes=[],piers=[],rail=d.rail
@@ -142,7 +145,7 @@ export function makeLanes(d){
       }
       for(const car of cars)car.at%=length
       cars.sort((a,b)=>a.at-b.at)
-      lanes.push({p,reverse,length,speed,cars,sphere,k})
+      lanes.push({p,reverse,length,speed,cars,sphere,k,stops:stopLines(p,length,reverse,junctions)})
     }
   }
   return lanes
@@ -360,8 +363,8 @@ function numberPlates(scene){
   }
 }
 
-export function createTraffic(scene,d,mobile){
-  const lanes=makeLanes(d),batches=[],matrix=new T.Matrix4(),clip=new T.Frustum()
+export function createTraffic(scene,d,mobile,junctions=[]){
+  const lanes=makeLanes(d,junctions),batches=[],matrix=new T.Matrix4(),clip=new T.Frustum()
   const bounds=new T.Sphere(new T.Vector3(),11)
   const paint=new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:38,specular:0x3b454a})
   const lamps=new T.MeshBasicMaterial({side:T.DoubleSide,vertexColors:true})
@@ -395,7 +398,7 @@ export function createTraffic(scene,d,mobile){
   return traffic
   function traffic(t,cam,focus,night,changed){
     const dt=min(.25,max(0,(t-(clock||t))*.001));clock=t
-    simulateLanes(lanes,dt,traffic.player,near)
+    simulateLanes(lanes,dt,traffic.player,near,t*.001)
     const dist=cam.position.distanceTo(focus)
     if(dist>6000){
       if(!shown)return false
@@ -451,7 +454,7 @@ export function createTraffic(scene,d,mobile){
 // the walker or the driven car, and a parked car) standing in their lane.
 // Cars near the first of them are listed in `traffic.nearby` as
 // [x, z, dx, dz, speed] for collisions and sound.
-export function simulateLanes(lanes,dt,blockers,near=[]){
+export function simulateLanes(lanes,dt,blockers,near=[],time=0){
   near.length=0
   const me=blockers?.[0]
   for(const lane of lanes){
@@ -460,6 +463,13 @@ export function simulateLanes(lanes,dt,blockers,near=[]){
     for(let i=0;i<cars.length;i++){
       const car=cars[i],ahead=cars[(i+1)%cars.length]
       let gap=cars.length>1?(ahead.at-car.at+length)%length-5.2:Infinity
+      // Wait at a red light; carry on through amber if too close to stop.
+      for(const stop of lane.stops){
+        const to=(stop.at-car.at+length)%length
+        if(to>45)continue
+        const state=light(stop.j,stop.group,time)
+        if(state==='red'||state==='amber'&&to>car.v*car.v/12+1)gap=min(gap,to-2.6)
+      }
       const [x,z,dx,dz]=close?placeCar(p,car.at,length,reverse):placed
       if(close&&abs(me.x-x)<90&&abs(me.z-z)<90){
         for(const b of blockers){
@@ -475,6 +485,27 @@ export function simulateLanes(lanes,dt,blockers,near=[]){
     for(const car of cars)car.at=(car.at+car.v*dt)%length
   }
   return near
+}
+
+// Where a lane crosses the stop line of a traffic-light approach heading the
+// same way, as distances along the lane in the cars' own direction.
+function stopLines(p,length,reverse,junctions){
+  const stops=[]
+  for(const f of junctions.flat()){
+    const [sx,sz]=f.stop
+    for(let j=0;j+1<p.length;j++){
+      const a=p[j],ex=p[j+1].x-a.x,ez=p[j+1].z-a.z,len=hypot(ex,ez)
+      if(!len)continue
+      const t=max(0,min(len,((sx-a.x)*ex+(sz-a.z)*ez)/len))
+      const x=a.x+ex/len*t,z=a.z+ez/len*t,dir=reverse?-1:1
+      if(hypot(x-sx,z-sz)>f.w/2+1.5)continue
+      if((ex*f.u[0]+ez*f.u[1])/len*dir<.7)continue
+      const s=a.s+t
+      stops.push({at:reverse?length-s:s,j:f.j,group:f.group})
+      break
+    }
+  }
+  return stops
 }
 
 // Position and heading of a car `at` metres along a lane.
