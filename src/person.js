@@ -75,19 +75,29 @@ export function personGeometry(style=0){
     add(limb(.205,.165,1.43,.98,14),{scale:[1,1,.62],c:TOP})
     add(ball(.205,14,6,PI/2),{at:[0,1.43,0],scale:[1,.3,.62],c:TOP})
     // A zip or placket down the front and a collar.
-    add(new T.BoxGeometry(.03,.4,.01),{at:[0,1.2,-.128],c:TRIM})
+    add(new T.BoxGeometry(.03,.4,.01),{at:[0,1.2,-.128],c:SOLE})
     add(limb(.07,.085,1.5,1.43,12),{c:style===1?TOP:SKIN})
     // Head with ears, nose and hair.
     add(ball(.104,16,12),{at:[0,1.61,0],scale:[.92,1.15,1.02],c:SKIN})
     add(ball(.028,6,4),{at:[0,1.6,-.105],scale:[.6,1,.9],c:SKIN})
-    for(const side of [1,-1])add(ball(.024,6,4),{at:[side*.096,1.61,.005],scale:[.5,1,.8],c:SKIN})
+    for(const side of [1,-1]){
+      add(ball(.024,6,4),{at:[side*.096,1.61,.005],scale:[.5,1,.8],c:SKIN})
+      // Eyes and brows, so faces read at street distance.
+      add(ball(.014,8,6),{at:[side*.036,1.627,-.091],scale:[1.2,.8,.6],c:HAIR})
+      add(new T.BoxGeometry(.04,.009,.012),{at:[side*.037,1.652,-.093],c:HAIR})
+    }
+    // Lips and chin shading.
+    add(new T.BoxGeometry(.04,.008,.01),{at:[0,1.563,-.098],c:TRIM})
     if(cap){
       add(ball(.112,16,6,PI/2),{at:[0,1.655,.004],scale:[.98,.9,1.05],c:BOTTOM})
       add(new T.CylinderGeometry(.09,.09,.012,14,1,false,PI*.5,PI),{at:[0,1.665,-.09],scale:[1,1,.75],c:BOTTOM})
     }else if(skirt){
       add(ball(.116,16,10,PI*.62),{at:[0,1.63,.012],scale:[.98,1.12,1.06],c:HAIR})
       add(limb(.08,.06,1.66,1.38,10),{at:[0,0,.06],scale:[1,1,.55],c:HAIR})
-    }else add(ball(.112,16,8,PI*.48),{at:[0,1.648,.01],scale:[.97,1.1,1.05],c:HAIR})
+    }else{
+      add(ball(.112,16,8,PI*.48),{at:[0,1.648,.01],scale:[.97,1.1,1.05],c:HAIR})
+      add(ball(.104,14,8,PI*.62),{at:[0,1.6,.03],scale:[.98,1.05,.9],turn:.9,c:HAIR})
+    }
   })
 }
 
@@ -140,7 +150,7 @@ function animate(material,tint){
       .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n'+poseCode('objectNormal',true))
       .replace('#include <begin_vertex>','#include <begin_vertex>\n'+poseCode('transformed',false)+(tint?`
   vec3 shoe=mix(vec3(.08),vec3(.86),step(.45,fract(aTop.r*13.+aBottom.g*7.)));
-  vTint=slot<.5?aSkin:slot<1.5?aHair:slot<2.5?aTop:slot<3.5?aBottom:slot<4.5?shoe:slot<5.5?vec3(.9):aTop*.45;`:''))
+  vTint=slot<.5?aSkin:slot<1.5?aHair:slot<2.5?aTop:slot<3.5?aBottom:slot<4.5?shoe:slot<5.5?vec3(.9):aSkin*.62;`:''))
     if(tint)shader.fragmentShader='varying vec3 vTint;\n'+shader.fragmentShader
       .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=vTint;')
   }

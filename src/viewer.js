@@ -9,6 +9,8 @@ import {streetMaterial,reflectedLight} from './avenue-light.js'
 import {avenueArt} from './avenue-art.js'
 import {crown} from './diamond.js'
 import {createTraffic} from './traffic.js'
+import {trafficLights} from './signals.js'
+import signalData from '../data/signals.json'
 import {streetLights} from './streets.js'
 import {glazing,signs} from './glazing.js'
 import {housing} from './homes.js'
@@ -123,7 +125,7 @@ const lightCanvas=lightPoolCanvas()
 const reflect=canalReflection(r,scene,cam,sun,sky,dome,mobile)
 const city=new T.Group()
 scene.add(city)
-let loadedYear=0,dots,traffic,art,pools
+let loadedYear=0,dots,traffic,art,pools,signals
 function addMesh(m,pick=true){
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',new T.BufferAttribute(m.pos,3))
@@ -166,7 +168,8 @@ function install(){
   dots=new T.Points(lights,new T.PointsMaterial({size:28,map:new T.CanvasTexture(lightCanvas),transparent:true,blending:T.AdditiveBlending,opacity:.93,depthWrite:false}))
   city.add(dots)
   if(d.year>=2025)signs(city)
-  traffic=d.year>=2025?createTraffic(city,d,mobile):null
+  signals=d.year>=2025?trafficLights(city,d,signalData.junctions):null
+  traffic=d.year>=2025?createTraffic(city,d,mobile,signals?.groups):null
   loadedYear=d.year
   if(walk?.active){crowd.reset(d,QUALITY[quality].crowd);walk.rebuilt()}
 }
@@ -978,7 +981,7 @@ function loop(t){
     if(walk.update(dt))needs=true
     if(traffic)traffic.player=walk.blockers
     const [x,z]=walk.position
-    if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null))needs=true
+    if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null,wallReady?wallBuild.floors:wallPrev?.floors||null))needs=true
     listen();watchSpeed(t)
   }else frameStart=0
   if(rain){rain.update(t,cam,walk.active||avenue.active||pose().dist<600?1:0);needs=true}
@@ -995,6 +998,7 @@ function loop(t){
     if(!aerial&&d.rail.length&&train(t))needs=true
   }
   if(materials.water?.userData.clock)materials.water.userData.clock.value=(t%120000)*.001
+  if(!aerial&&signals?.update(t*.001))needs=true
   if(!aerial&&traffic?.(t,cam,focus,night,needs))needs=true
   if(!needs)return
   const p=pose()

@@ -3,7 +3,7 @@
 // end of a street or before a wall, step aside for the player and come back
 // near the player once they fall too far behind.
 import {crowdMesh,outfit,stepPhase,runAmount} from './person.js'
-import {collide} from './walk.js'
+import {collide,floorAt,nearestRoad} from './walk.js'
 const {hypot,min,max,floor,atan2,abs}=Math
 const CELL=64,REACH=115
 
@@ -72,8 +72,11 @@ export function crowd(scene){
         const [cx,cz]=collide(walls,px,pz,0,0,.35)
         if(hypot(cx-px,cz-pz)>.02)continue
       }
+      // Not on a carriageway: some roads are wider than their class width.
+      const [,,,,gap,width]=nearestRoad(town,px,pz)
+      if(gap<width/2+.8)continue
       Object.assign(person,{line,at,dir:random()<.5?1:-1,x:px,z:pz,yaw:0,phase:random()*6.3,
-        pace:random()<.16?0:1.05+random()*.55,look:outfit(random),stuck:0})
+        pace:random()<.16?0:1.05+random()*.55,look:outfit(random),stuck:0,y:undefined})
       return true
     }
     return false
@@ -91,7 +94,8 @@ export function crowd(scene){
       for(let i=0;i<size;i++)people.push({ready:false,style:i%4})
     },
     hide(){for(const m of mesh||[])m.finish(0)},
-    update(dt,player,walls){
+    // `floors` gives the pavement height so feet rest on the kerb, not the road.
+    update(dt,player,walls,floors){
       if(!mesh)return false
       const used=[0,0,0,0]
       for(const p of people){
@@ -121,7 +125,8 @@ export function crowd(scene){
           p.yaw+=Math.sin(p.phase+=dt*.4)*dt*.3
         }
         const m=mesh[p.style],i=used[p.style]++
-        m.place(i,p.x,p.z,p.yaw,p.phase,p.pace?1:0,runAmount(p.pace),p.look)
+        if(floors&&(p.pace||p.y===undefined))p.y=floorAt(floors,p.x,p.z,2.2,p.y??.65)
+        m.place(i,p.x,p.z,p.yaw,p.phase,p.pace?1:0,runAmount(p.pace),p.look,p.y??.65)
       }
       mesh.forEach((m,k)=>m.finish(used[k]))
       return true
