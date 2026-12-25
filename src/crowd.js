@@ -80,7 +80,7 @@ function onLane(d,x,z){
 
 // `shadows` collects shadow casters (shadows.js).
 export function crowd(scene,shadows){
-  let cast=null,people=[],paths=null,town=null,seed=91,size=0,clock=0,quota=0,counted=null
+  let cast=null,people=[],paths=null,town=null,seed=91,size=0,clock=0,quota=0,counted=null,last=null
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   // How many people the streets around (x, z) hold.
   function count(x,z){
@@ -168,6 +168,9 @@ export function crowd(scene,shadows){
         for(let i=0;i<size;i++)people.push({ready:false,kind:cast.kinds[i*5%cast.kinds.length]})
       }
       clock+=dt
+      // A jump to another place starts with a new set of people.
+      if(last&&hypot(player.x-last[0],player.z-last[1])>45)for(const p of people)p.ready=false
+      last=[player.x,player.z]
       count(player.x,player.z)
       cast.begin(eye,detail)
       for(const [i,p] of people.entries()){

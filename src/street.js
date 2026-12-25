@@ -116,6 +116,24 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
       }
     }
   }
+  // Where the street ends at a wall just ahead, look the other way, or start
+  // from a more open street nearby.
+  function faceOpen(){
+    const ahead=a=>clearance(walls(false),x,z,x+sin(a)*40,z-cos(a)*40)
+    const turn=()=>{const room=ahead(yaw);if(room<.5&&ahead(yaw+PI)>room+.1){yaw+=PI;return ahead(yaw)}return room}
+    const from=[x,z,y,yaw]
+    let best=turn(),pick=[x,z,y,yaw]
+    for(let i=0;best<.45&&i<24;i++){
+      const r=40+40*Math.floor(i/8),a=i*PI/4+r
+      x=from[0]+sin(a)*r;z=from[1]+cos(a)*r
+      const along=nearestRoad(town(),x,z)[2]
+      yaw=cos(along-from[3])>0?along:along+PI
+      settle()
+      const room=turn()
+      if(room>best+.1){best=room;pick=[x,z,y,yaw]}
+    }
+    ;[x,z,y,yaw]=pick;eyeY=y;facing=yaw
+  }
   function onFoot(dt){
     let fx=(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0)
     let sx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0)
@@ -174,7 +192,7 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
   function update(dt){
     if(!active)return false
     if(!ready()){label();return false}
-    if(!settled){settled=true;if(mode==='foot'&&!stay)settle();else if(stay)y=eyeY=floorAt(floors(),x,z,2.2,.65);label(true);camera();figure(0);return true}
+    if(!settled){settled=true;if(mode==='foot'&&!stay){settle();faceOpen()}else if(stay)y=eyeY=floorAt(floors(),x,z,2.2,.65);label(true);camera();figure(0);return true}
     const moved=mode==='car'?inCar(dt):onFoot(dt)
     if(moved)camera(dt)
     figure(dt)

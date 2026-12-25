@@ -170,7 +170,7 @@ function install(){
   blocks.length=0;city.clear()
   // While walking or driving through a year change, keep using the previous
   // year's walls until the new ones are ready.
-  wallPrev=walk?.active&&wallReady?wallBuild:null
+  wallPrev=(walk?.active||avenue?.active)&&wallReady?wallBuild:null
   wallReady=false
   staticMeshes=makeModel(d,true);wallBuild=null
   const drawn=new Map(staticMeshes.map(m=>[m,addMesh(m)]))
@@ -191,6 +191,7 @@ function install(){
   for(const m of traffic?.casters||[])shadows.add(m)
   loadedYear=d.year
   if(walk?.active){crowd.reset(d,QUALITY[quality].crowd);walk.rebuilt()}
+  else if(avenue?.active)crowd.reset(d,QUALITY[quality].crowd)
 }
 let night=false,dusk=0,duskRun=null,weather='clear',sunDip=0
 // Material looks by day and by night: [emissive, intensity, colour]. An
@@ -257,7 +258,9 @@ function shade(u){
 // The street has a stronger sun and deeper shade than the map.
 let skyLight=1.31,sunLight=2.48,wasLow=false
 function exposeFor(low){
-  sky.intensity=skyLight*(low?.70+.35*dusk:1);sun.intensity=sunLight*(low?1.45-.35*dusk:1)
+  // Rain and fog spread the light: hardly any shadows.
+  const soft=low&&weather!=='clear'?1:0
+  sky.intensity=skyLight*(low?.70+.35*dusk:1)*(1+.4*soft);sun.intensity=sunLight*(low?1.45-.35*dusk:1)*(1-.7*soft)
 }
 // Air and light for the street picture (film.js), from the time and weather.
 const air={hazeColour:new T.Color(),sunColour:new T.Color(),horizon:new T.Color(),zenith:new T.Color(),shadeTint:new T.Color(),
@@ -284,6 +287,8 @@ function nearLamps(){
   const cars=traffic.nearby.map(([u,v,dx,dz])=>[hypot(u-x,v-z),u+dx*6.8,v+dz*6.8]).sort((a,b)=>a[0]-b[0]).slice(0,CARS)
   return lampsNear.concat(cars.map(([far,u,v])=>[u,2.3,v,.55*min(1,(60-far)/15)]).filter(l=>l[3]>0))
 }
+// How bright an ordinary street comes out, before the eye adapts (film.js).
+const usualLight=(u,dull)=>(dull?.16:.18)**(1-u)*.048**u
 function streetLook(){
   const u=dusk,wet=weather==='rain'?1:0,mist=weather==='fog'?1:0
   air.hazeColour.copy(haze);air.horizon.copy(dome.material.uniforms.horizon.value);air.zenith.copy(bg)
@@ -292,7 +297,7 @@ function streetLook(){
   air.hazeAmount=.00065+.0007*sin(u*PI)+wet*.0035+mist*.017
   air.hazeHeight=60+mist*20
   air.wet=wet;air.rain=wet;air.gloss=0
-  air.exposure=1.0+u*.72;air.bloom=.42+u*.5;air.night=u
+  air.exposure=1.0+u*.72;air.bloom=.42+u*.5;air.night=u;air.usual=usualLight(u,wet||mist)
   air.shafts=!wet&&!mist&&u<.75
   setLamps(nearLamps(),lampLevel>.2||wet||mist?walk.beam:null)
   air.nightLight.copy(sky.color).multiplyScalar(sky.intensity*.32).add(ca.copy(sun.color).multiplyScalar(sun.intensity*.12))
@@ -340,9 +345,17 @@ function set(p){
 }
 const avenue=streetCamera(stage,cam,controls,icon,()=>{needs=true},()=>{
   const [x,z]=avenue.centre
-  avenue.close();cancel();clearSelection();view('')
+  leaveView();cancel();clearSelection();view('')
   set({x,z,ty:12,dist:mq()?676:448,elev:.76,yaw:-.43})
 })
+// The fixed street views have people and full-size trees too, gathered ahead
+// of the camera.
+function leaveView(){if(avenue.active){avenue.close();crowd.reset(d,0)}}
+function scenePoint(){
+  if(walk.active)return walk.position
+  const [u,v]=avenue.centre,{x,z}=cam.position,far=hypot(u-x,v-z)||1,k=min(1,45/far)
+  return [x+(u-x)*k,z+(v-z)*k]
+}
 // Street level. Walls and floors are indexed once per town, a slice per
 // frame; walking and driving wait until the index is complete.
 const walls=complete=>{
@@ -410,7 +423,7 @@ function setQuality(q,auto=false){
   sun.castShadow=Q.shadow>0
   if(Q.shadow&&sun.shadow.mapSize.x!==Q.shadow){sun.shadow.mapSize.setScalar(Q.shadow);sun.shadow.map?.dispose();sun.shadow.map=null}
   r.shadowMap.needsUpdate=true
-  if(walk.active)crowd.reset(d,Q.crowd)
+  if(walk.active||avenue.active)crowd.reset(d,Q.crowd)
   if(weather==='rain')setWeather('rain')
   syncStreetHud();needs=true
   if(auto)note('画面较卡，画质已自动调为「'+LEVEL[q]+'」')
@@ -494,7 +507,7 @@ function clearSelection(){
   controls.minDistance=42
   nearButton.hidden=true
   $('estateView').hidden=true
-  avenue.close()
+  leaveView()
   diamondDetail=false;diamondButton.hidden=true
   stop=null
   for(const b of $('years').children)b.classList.remove('suggest')
@@ -514,6 +527,7 @@ function go(p,auto=false){
   clearSelection();view('')
   if(p===streetView&&!auto&&!aerial){
     $('matches').hidden=true;$('query').blur()
+    meetPeople();crowd.reset(d,QUALITY[quality].crowd)
     avenue.open(nearby||endpoint.get('stop'));skyPosition(true);return
   }
   selected=p;syncDetailButtons()
@@ -1062,16 +1076,17 @@ function loop(t){
     if(f>=1){duskRun=null;shade(1)}
     else if(abs(u-dusk)>.004)shade(u)
   }
-  if(walk.active){
+  if(low&&!aerial){
     walls(false)
     // Slow machines get a longer slice, in step with their frame time.
     if(!wallReady){wallReady=wallBuild.step(max(wallPrev?8:14,dt*400));if(wallReady)wallPrev=null}
     if(walk.update(dt))needs=true
-    if(traffic)traffic.player=walk.blockers
-    const [x,z]=walk.position
-    if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null,wallReady?wallBuild.floors:wallPrev?.floors||null,
+    if(traffic&&walk.active)traffic.player=walk.blockers
+    const [x,z]=scenePoint()
+    if(crowd.update(dt,{x,z,r:!walk.active?-1:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null,wallReady?wallBuild.floors:wallPrev?.floors||null,
       cam.position,QUALITY[quality].near,trees.trunks))needs=true
-    listen();watchSpeed(t)
+    if(walk.active)listen()
+    watchSpeed(t)
   }else frameStart=0
   if(rain){rain.update(t,cam,walk.active||avenue.active||pose().dist<600?1:0);needs=true}
   if(playing&&t>=nextYear){
@@ -1112,7 +1127,7 @@ function loop(t){
   const Q=QUALITY[quality]
   exposeFor(low)
   if(low){
-    const [x,z]=walk.active?walk.position:avenue.centre
+    const [x,z]=scenePoint()
     if(!aerial&&trees.around(x,z,Q.trees))r.shadowMap.needsUpdate=true
     cam.updateMatrixWorld();trees.draw(cam,Q.near*1.4,t*.001%3600,weather==='rain'?1.7:1)
   }else{trees.rest();motors.rest()}

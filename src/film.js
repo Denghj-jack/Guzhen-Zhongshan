@@ -218,7 +218,21 @@ void main(){
   gl_FragColor=vec4(c/16.,1.);
 }`
 
-const finishCode=`uniform sampler2D colour,glow;uniform float exposure,bloom,time,grain,night,aspect;uniform vec2 texel;varying vec2 uv0;
+// The eye gets used to the light: opens up in a shaded lane, closes down
+// against a bright sky. One texel holds the current factor on the exposure.
+const meterCode=`uniform sampler2D source,past;uniform float usual,pace;varying vec2 uv0;
+void main(){
+  float sum=0.,n=0.;
+  for(int y=0;y<9;y++)for(int x=0;x<16;x++){
+    vec2 uv=(vec2(float(x),float(y))+.5)/vec2(16.,9.),q=uv-vec2(.5,.45);
+    float w=1.-1.5*dot(q,q);
+    sum+=w*log(clamp(dot(texture2D(source,uv).rgb,vec3(.2126,.7152,.0722)),.0004,4.));n+=w;
+  }
+  float mean=exp(sum/n),want=clamp(pow(usual/mean,.55),.8,2.1),was=texture2D(past,vec2(.5)).r;
+  gl_FragColor=vec4(mix(was,want,pace),mean,0.,1.);
+}`
+
+const finishCode=`uniform sampler2D colour,glow,meter;uniform float exposure,bloom,time,grain,night,aspect;uniform vec2 texel;varying vec2 uv0;
 float dither(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
 // ACES filmic curve (Narkowicz fit), applied on a slightly desaturated copy
 // so that bright lamps burn out to white rather than to pure hues.
@@ -226,20 +240,20 @@ vec3 film(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 void main(){
   vec2 q=uv0-.5;float r2=dot(q*vec2(aspect,1.),q*vec2(aspect,1.));
   // A trace of lens fringing at the edges of the frame.
-  vec2 o=q*r2*.0035;
+  vec2 o=q*r2*.002;
   vec3 c=vec3(texture2D(colour,uv0+o).r,texture2D(colour,uv0).g,texture2D(colour,uv0-o).b);
   // Light sharpening after the averaging above.
   vec3 near=(texture2D(colour,uv0+vec2(texel.x,0.)).rgb+texture2D(colour,uv0-vec2(texel.x,0.)).rgb
     +texture2D(colour,uv0+vec2(0.,texel.y)).rgb+texture2D(colour,uv0-vec2(0.,texel.y)).rgb)*.25;
   c=max(vec3(0.),c+clamp((c-near)*.35,-.06,.06));
   c+=texture2D(glow,uv0).rgb*bloom;
-  c*=exposure*(1.-.55*smoothstep(.12,1.05,r2));
+  c*=exposure*texture2D(meter,vec2(.5)).r*(1.-.55*smoothstep(.12,1.05,r2));
   float l=dot(c,vec3(.2126,.7152,.0722));
   c=mix(c,vec3(l),clamp(l*.05,0.,.35));
   c=film(c*.82);
   // Grade: teal in the shadows, amber in the lights, a little more colour.
   l=dot(c,vec3(.2126,.7152,.0722));
-  c+=mix(vec3(-.008,.001,.016),vec3(.018,.003,-.010),smoothstep(.08,.75,l))*(1.-.4*night);
+  c+=mix(vec3(-.0025,.0,.0055),vec3(.018,.003,-.010),smoothstep(.05,.75,l))*(1.-.4*night);
   c=mix(vec3(l),c,1.12);
   c=mix(c,c*c*(3.-2.*c),.18);
   c=pow(clamp(c,0.,1.),vec3(1./2.2));
@@ -263,11 +277,12 @@ export function film(r,sun){
     uniforms:Object.fromEntries(Object.entries(uniforms).map(([k,v])=>[k,{value:v}])),depthTest:false,depthWrite:false,toneMapped:false,...extra})
   const M=()=>new T.Matrix4(),V=()=>new T.Vector3(),W=()=>new T.Vector2()
   const world=()=>({depth:null,unproject:M(),viewProject:M(),eye:V(),texel:W()})
-  let level='',size=[0,0],hdr,half=[],air,chain=[],white,shadePass,softPass,airPass
+  let level='',size=[0,0],hdr,half=[],air,chain=[],small,eyes=[],seen=-1,white,shadePass,softPass,airPass
   const down=pass(downCode,{source:null,texel:W(),first:0}),up=pass(upCode,{source:null,texel:W()},{blending:T.AdditiveBlending,transparent:true})
-  const end=pass(finishCode,{colour:null,glow:null,exposure:1,bloom:.05,time:0,grain:.018,night:0,aspect:1,texel:W()})
+  const meter=pass(meterCode,{source:null,past:null,usual:.2,pace:1})
+  const end=pass(finishCode,{colour:null,glow:null,meter:null,exposure:1,bloom:.05,time:0,grain:.018,night:0,aspect:1,texel:W()})
   const target=(w,h,o={})=>new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false,...o})
-  function free(){for(const t of [hdr,air,...half,...chain])t?.dispose();hdr?.depthTexture?.dispose();half=[];chain=[]}
+  function free(){for(const t of [hdr,air,small,...eyes,...half,...chain])t?.dispose();hdr?.depthTexture?.dispose();half=[];chain=[]}
   function build(q,w,h){
     free()
     const L=LEVELS[q]
@@ -277,6 +292,7 @@ export function film(r,sun){
     air=target(w,h)
     if(L.shade)for(let i=0;i<2;i++)half.push(target(w>>1,h>>1,{type:T.UnsignedByteType}))
     for(let i=1;i<=6&&(h>>i)>8;i++)chain.push(target(w>>i,h>>i))
+    small=target(32,18);eyes=[target(1,1),target(1,1)];seen=-1
     if(q!==level){
       shadePass?.dispose();softPass?.dispose();airPass?.dispose()
       shadePass=pass(shadeCode,{...world(),sunMap:null,sunMatrix:M(),focal:1,time:0,shafts:0})
@@ -290,6 +306,7 @@ export function film(r,sun){
   if(!white){white=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);white.needsUpdate=true}
   const run=(material,to)=>{tri.material=material;r.setRenderTarget(to);r.render(tri,camera)}
   const buffer=new T.Vector2()
+  let clock=0
   return {
     // Draw one frame. `look` describes the air and light (see viewer.js).
     render(scene,cam,quality,look,t){
@@ -337,7 +354,16 @@ export function film(r,sun){
         run(up,chain[i-1])
       }
       r.autoClear=clear
+      // Look once around the frame for its brightness. The first frame, and
+      // the first after a change of light, start fully adapted.
+      const d=down.uniforms,m=meter.uniforms
+      d.source.value=air.texture;d.texel.value.set(1/128,1/72);d.first.value=0;run(down,small)
+      m.source.value=small.texture;m.past.value=eyes[0].texture;m.usual.value=look.usual
+      const dt=t-clock;clock=t
+      m.pace.value=seen!==look.usual||dt<0||dt>1?1:1-Math.exp(-dt*1.4);seen=look.usual
+      run(meter,eyes[1]);eyes.reverse()
       const e=end.uniforms
+      e.meter.value=eyes[0].texture
       e.colour.value=air.texture;e.glow.value=chain[0].texture;e.exposure.value=look.exposure;e.bloom.value=look.bloom/chain.length
       e.time.value=t;e.night.value=look.night;e.aspect.value=w/h;e.texel.value.set(1/w,1/h)
       run(end,null)

@@ -148,7 +148,12 @@ varying float vShade;
 varying vec3 vBodyAt,vRest;
 flat varying float vSlot;
 flat varying vec3 vDye;
-`+posed(shader.vertexShader).replace('#include <project_vertex>','#include <project_vertex>\nvBodyAt=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;').replace('#include <uv_vertex>',`#include <uv_vertex>
+`+posed(shader.vertexShader).replace('#include <shadowmap_vertex>',`#include <shadowmap_vertex>
+#if defined(USE_SHADOWMAP)&&NUM_DIR_LIGHT_SHADOWS>0
+  // One texel of the sun map is as wide as a hand, too coarse for a body to
+  // shade itself, so look for shade from a step closer to the sun.
+  vDirectionalShadowCoord[0].z-=.32*length(vec3(directionalShadowMatrix[0][0].z,directionalShadowMatrix[0][1].z,directionalShadowMatrix[0][2].z));
+#endif`).replace('#include <project_vertex>','#include <project_vertex>\nvBodyAt=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;').replace('#include <uv_vertex>',`#include <uv_vertex>
   vRest=boxLow+position*boxSize;vSkinUv=vec2(uv.x,uv.y);vShade=wear.x/255.;vSlot=wear.y;
   // Garments and hair are grey with a mean of one half, so twice the dye
   // gives back the chosen colour.
@@ -159,12 +164,19 @@ varying float vShade;
 varying vec3 vBodyAt,vRest;
 flat varying float vSlot;
 flat varying vec3 vDye;
-float dice(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+vec3 way(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.xxy+p.yxx)*p.zyx)*2.-1.;}
+float ripple(vec3 p){
+  vec3 i=floor(p),f=p-i,u=f*f*f*(f*(f*6.-15.)+10.);
+  #define corner(o) dot(way(i+o),f-o)
+  return mix(mix(mix(corner(vec3(0.)),corner(vec3(1.,0.,0.)),u.x),mix(corner(vec3(0.,1.,0.)),corner(vec3(1.,1.,0.)),u.x),u.y),
+    mix(mix(corner(vec3(0.,0.,1.)),corner(vec3(1.,0.,1.)),u.x),mix(corner(vec3(0.,1.,1.)),corner(vec3(1.)),u.x),u.y),u.z);
+}
+// Height of the cloth: long soft creases that run down and across the body.
 float drape(vec3 p){
-  vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-  float a=mix(mix(mix(dice(i),dice(i+vec3(1.,0.,0.)),f.x),mix(dice(i+vec3(0.,1.,0.)),dice(i+vec3(1.,1.,0.)),f.x),f.y),
-    mix(mix(dice(i+vec3(0.,0.,1.)),dice(i+vec3(1.,0.,1.)),f.x),mix(dice(i+vec3(0.,1.,1.)),dice(i+vec3(1.)),f.x),f.y),f.z);
-  return 1.-abs(2.*a-1.);
+  p+=.03*vec3(ripple(p*8.),ripple(p*8.+17.),ripple(p*8.+31.));
+  vec3 q=mat3(.80,.36,-.48,-.60,.48,-.64,0.,.80,.60)*p;
+  float a=ripple(q*vec3(6.,17.,6.)),b=ripple(q.zxy*vec3(8.,15.,7.)+5.);
+  return -sqrt(a*a+.006)*1.1-sqrt(b*b+.010)*.7;
 }
 `+lampCode+shader.fragmentShader
       .replace('#include <map_fragment>',`
@@ -177,8 +189,7 @@ float drape(vec3 p){
       .replace('#include <normal_fragment_maps>',`
   // Folds in the cloth, close to the eye.
   if(vSlot>1.5&&vSlot<3.5&&vViewPosition.z<16.){
-    vec3 q=vRest*vec3(8.,13.,8.);
-    float fold=(drape(q+.6*drape(q*.5))*.65+drape(q*2.3+7.)*.35)*.0075*(1.-smoothstep(9.,16.,vViewPosition.z));
+    float fold=drape(vRest)*.016*(1.-smoothstep(9.,16.,vViewPosition.z));
     vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);
     float det=dot(sx,r1);
     normal=normalize(abs(det)*normal-sign(det)*(dFdx(fold)*r1+dFdy(fold)*r2));
