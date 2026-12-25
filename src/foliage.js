@@ -1,5 +1,13 @@
 import * as T from 'three'
 
+// Cards within .z metres of (.x, .y) are hidden: modelled trees stand there.
+export const cleared={value:new T.Vector3()}
+const hide=shader=>{
+  shader.uniforms.cleared=cleared
+  shader.vertexShader='attribute vec2 root;\nuniform vec3 cleared;\n'+shader.vertexShader.replace('#include <project_vertex>',
+    '#include <project_vertex>\nif(cleared.z>0.&&distance(root,cleared.xy)<cleared.z)gl_Position=vec4(2.,2.,2.,1.);')
+}
+
 // A small, deterministic atlas of branch silhouettes. Horizontal crowns
 // retain volume from above, crossed elevations keep the footway visible.
 export function greenery(){
@@ -49,5 +57,14 @@ export function greenery(){
   }
   const tex=new T.CanvasTexture(canvas)
   tex.colorSpace=T.SRGBColorSpace
-  return new T.MeshLambertMaterial({map:tex,alphaTest:.4,alphaToCoverage:true,vertexColors:true,side:T.DoubleSide})
+  const m=new T.MeshLambertMaterial({map:tex,alphaTest:.4,alphaToCoverage:true,vertexColors:true,side:T.DoubleSide})
+  m.onBeforeCompile=hide
+  return m
+}
+
+// The same cards in the sun's shadow map.
+export function greeneryShadow(){
+  const m=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking})
+  m.onBeforeCompile=hide
+  return m
 }

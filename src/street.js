@@ -13,24 +13,26 @@
 //   step(kind,amount) sound cues: 'foot' for each footstep, 'hit' for a crash
 //   shadows           moving shadow casters (shadows.js)
 //   posts             [x, z, r] of trees and lamps in the way
+//   dark()            true when cars need their lamps
 import * as T from 'three'
 import {EYE,RADIUS,WALK,RUN,collide,clearance,nearestRoad,floorAt} from './walk.js'
 import {troupe,heroLook,peopleReady,rowAt} from './people.js'
 import {car as carState,carModel} from './drive.js'
+import {onFootway} from './crowd.js'
 const {abs,min,max,hypot,sin,cos,atan2,PI}=Math
 // How much of the pace is running: 0 at a walk, 1 at full speed.
 const runAmount=speed=>max(0,min(1,(speed-2)/2.6))
 const turnTo=(from,to)=>atan2(sin(to-from),cos(to-from))
 
-export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,redraw,exit,mobile,step,shadows,posts=()=>[]}){
+export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,redraw,exit,mobile,step,shadows,posts=()=>[],dark=()=>false}){
   const el=id=>document.getElementById(id)
   const keys=new Set(),pointers=new Map(),stick={x:0,z:0,id:null}
   let avatar=null
-  const body=carModel(scene),drive=carState()
+  const body=carModel(scene,shadows),drive=carState()
   // Third person by default, so the walker and the car are in view.
   const views={foot:true,car:true}
   let active=false,x=0,z=0,y=.65,eyeY=.65,yaw=0,pitch=-.04,fov=58,phase=0,pace=0,facing=0,clock=0,reach=3.1
-  let place='',checked=0,mode='foot',parked=false,settled=false,look=0,chase=0,roadCheck=0,wantCar=false
+  let place='',checked=0,mode='foot',parked=false,settled=false,look=0,chase=0,roadCheck=0,wantCar=false,stay=false
   const eye=new T.Vector3(),dir=new T.Vector3()
   const pick=(foot,car)=>mode==='car'?car:foot
   function camera(dt=0){
@@ -51,8 +53,6 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
         dir.set(sin(drive.yaw+look)*cos(pitch),sin(pitch)-.03,-cos(drive.yaw+look)*cos(pitch))
         controls.target.copy(eye).addScaledVector(dir,6)
       }
-      // From the driver's seat the body would block the view, so hide it.
-      drive.pose(body);body.visible=views.car
     }else{
       eyeY+=(y-eyeY)*(dt?min(1,dt*9):1)
       const run=runAmount(pace),bob=abs(sin(phase*PI*2))*min(1,pace)
@@ -77,6 +77,9 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
   // Draw the walker: standing, walking and running are motion capture, blended
   // by pace and kept in step.
   function figure(dt){
+    // From the driver's seat the body would block the view, so hide it.
+    if(active&&(mode==='car'?views.car:parked))body.draw(drive,mode==='car'&&dark())
+    else body.hide()
     if(!avatar&&peopleReady())avatar=troupe(scene,shadows,1,['hero'])
     if(!avatar)return
     clock+=dt
@@ -109,7 +112,7 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
       for(const s of [1,-1]){
         const px=rx+cos(along)*side*s,pz=rz+sin(along)*side*s
         const [cx,cz]=collide(cells,px,pz,0,0,RADIUS+.1)
-        if(hypot(cx-px,cz-pz)<.01&&!trees.some(([u,v,r])=>hypot(u-px,v-pz)<r+1.2)){x=px;z=pz;y=eyeY=f?floorAt(f,x,z,2.2,.65):.65;return}
+        if(hypot(cx-px,cz-pz)<.01&&(side<width/2||onFootway(d,px,pz,along,s))&&!trees.some(([u,v,r])=>hypot(u-px,v-pz)<r+1.2)){x=px;z=pz;y=eyeY=f?floorAt(f,x,z,2.2,.65):.65;return}
       }
     }
   }
@@ -171,7 +174,7 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
   function update(dt){
     if(!active)return false
     if(!ready()){label();return false}
-    if(!settled){settled=true;if(mode==='foot')settle();label(true);camera();figure(0);return true}
+    if(!settled){settled=true;if(mode==='foot'&&!stay)settle();else if(stay)y=eyeY=floorAt(floors(),x,z,2.2,.65);label(true);camera();figure(0);return true}
     const moved=mode==='car'?inCar(dt):onFoot(dt)
     if(moved)camera(dt)
     figure(dt)
@@ -250,29 +253,37 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
     get moving(){return keys.size>0||stick.x!==0||stick.z!==0||mode==='car'&&abs(drive.v)>.05},
     get position(){return mode==='car'?[drive.x,drive.z,drive.yaw]:[x,z,yaw]},
     get speed(){return mode==='car'?drive.v:pace},
+    // Headlamps of the driven car: place, strength and direction.
+    get beam(){
+      if(!active||mode!=='car')return null
+      const u=sin(drive.yaw),v=-cos(drive.yaw)
+      return [drive.x+u*2.2,drive.y+.72,drive.z+v*2.2,2.4,u,-.03,v]
+    },
     // Obstacles for the traffic: the player and a parked car.
     get blockers(){
       const list=[{x:pick(x,drive.x),z:pick(z,drive.z),r:mode==='car'?1.2:.6}]
       if(parked)list.push({x:drive.x,z:drive.z,r:1.2})
       return list
     },
-    open(px,pz,heading=0,driving=false){
+    // `exact` keeps the spot and heading instead of moving to the roadside.
+    open(px,pz,heading=0,driving=false,exact=false){
       const [rx,rz,along,,,width]=nearestRoad(town(),px,pz)
       // Face along the road in the direction closest to the current view.
       const turn=a=>abs(atan2(sin(a-heading),cos(a-heading)))
       yaw=turn(along)<=turn(along+PI)?along:along+PI
       const side=max(0,width/2-1.2)
       x=rx+cos(yaw)*side;z=rz+sin(yaw)*side;y=eyeY=.65
-      active=true;settled=false;pitch=-.04;pace=0;facing=yaw;controls.enabled=false
+      if(exact){x=px;z=pz;yaw=heading}
+      active=true;settled=false;stay=exact;pitch=-.04;pace=0;facing=yaw;controls.enabled=false
       if(mode==='car'){mode='foot';document.body.classList.remove('driving');el('walkDrive').textContent='开车'}
-      parked=false;body.visible=false;viewLabel()
+      parked=false;viewLabel()
       document.body.classList.add('onWalk')
       label(true);camera();redraw()
       if(driving)wantCar=true
     },
     close(){
       if(!active)return
-      active=false;keys.clear();pointers.clear();stick.x=stick.z=0;figure(0);body.visible=false
+      active=false;keys.clear();pointers.clear();stick.x=stick.z=0;figure(0)
       mode='foot';parked=false;wantCar=false
       document.body.classList.remove('onWalk','driving')
       el('walkDrive').textContent='开车'

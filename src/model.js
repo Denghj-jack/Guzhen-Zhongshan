@@ -25,6 +25,15 @@ function rgb(c){
 }
 export const shade=(c,r)=>rgb(c).map(v=>min(1,v*r))
 function area(a){let t=0;for(let j=a.length-2,i=0;i<a.length;j=i,i+=2)t+=a[j]*a[i+1]-a[i]*a[j+1];return t/2}
+// Heading of the longest side of an outline.
+function longest(a){
+  let best=0,turn=0
+  for(let j=a.length-2,i=0;i<a.length;j=i,i+=2){
+    const u=a[i]-a[j],v=a[i+1]-a[j+1],l=u*u+v*v
+    if(l>best){best=l;turn=Math.atan2(v,u)}
+  }
+  return turn
+}
 export function rect(x,z,w,d,ang=0,r=0,segments=3){
   const a=[],c=cos(ang),s=sin(ang)
   for(let i=0;i<4;i++){
@@ -43,19 +52,30 @@ export function ellipse(x,z,w,d,ang=0,count=32){
 export const scale=(p,x,z,s)=>p.map(a=>a.map((v,i)=>v*s+(1-s)*(i%2?z:x)))
 export const tile=(x,z)=>Math.floor((x+4000)/2000)+'-'+Math.floor((z+8000)/2000)
 export class Mesh {
-  constructor(name,kind){this.name=name;this.kind=kind;this.pos=[];this.norm=[];this.col=[];this.ind=[];this.uv=['village','wall','glass','shed','clay','sheet','solar','shutter','grove'].includes(kind)?[]:null}
+  constructor(name,kind){this.name=name;this.kind=kind;this.pos=[];this.norm=[];this.col=[];this.ind=[];this.uv=['village','wall','glass','shed','clay','sheet','solar','shutter','grove'].includes(kind)?[]:null
+    // How the building fronts of the street view vary (facade.js), per vertex.
+    this.style=255;this.styles=['village','wall','glass'].includes(kind)?[]:null
+    // Heading of a street, place across it and half its width (pavement.js).
+    this.lie=[0,0,0];this.lay=['road','ground','paving'].includes(kind)?[]:null
+    // Foot, height and number of each tree, and the foot again per vertex.
+    if(kind==='grove'){this.grown=[];this.root=[]}
+  }
   v(x,y,z,n,m,k,c,u=0,v=0){
     this.pos.push(x,y,z);this.norm.push(n,m,k);let q=rgb(c);this.col.push(q[0],q[1],q[2]);if(this.uv)this.uv.push(u,v)
+    if(this.styles)this.styles.push(this.style)
+    if(this.lay)this.lay.push(...this.lie)
   }
   cap(p,y,c,bottom=false){
     let a=p[0],h=[],start=this.pos.length/3
     if(p.length>1){a=a.slice();for(let i=1;i<p.length;i++){h.push(a.length/2);a.push(...p[i])}}
     const tri=earcut(a,h)
+    if(this.lay)this.lie=[longest(p[0]),0,0]
     for(let i=0;i<a.length;i+=2)this.v(a[i],y,a[i+1],0,bottom?-1:1,0,c)
     for(let i=0;i<tri.length;i+=3)this.ind.push(start+tri[i],start+tri[i+(bottom?1:2)],start+tri[i+(bottom?2:1)])
   }
   shell(p,y0,y1,c,base=.75,storeys=0){
     const cl=shade(c,base)
+    if(this.lay)this.lie=[0,0,0]
     for(let k=0;k<p.length;k++){
       let a=p[k],out=(area(a)>0)===(k===0)
       for(let j=a.length-2,i=0;i<a.length;j=i,i+=2){
@@ -83,7 +103,10 @@ export class Mesh {
       if(r>0){dx/=r;dz/=r}else{dx=bx;dz=bz}
       if(i===0){bx=dx;bz=dz}
       const m=max(.5,1+dx*bx+dz*bz),ux=-(dz+bz)/m,uz=(dx+bx)/m
+      // The heading belongs to the stretch that ends here.
+      if(this.lay)this.lie=[Math.atan2(bz,bx),-w/2,w/2]
       this.v(a[i]+ux*(offset-w/2),y,a[i+1]+uz*(offset-w/2),0,1,0,c)
+      if(this.lay)this.lie=[this.lie[0],w/2,w/2]
       this.v(a[i]+ux*(offset+w/2),y,a[i+1]+uz*(offset+w/2),0,1,0,c)
       if(i>0){const o=st+i;this.ind.push(o-2,o-1,o,o,o-1,o+1)}
       bx=dx;bz=dz
@@ -94,6 +117,7 @@ export class Mesh {
     // Planes share a single atlas. Tilt the top foliage out of the vertical
     // planes for a continuous outline as the camera orbits.
     const r=h*(.33+.085*rng()),spin=rng()*PI
+    this.grown.push(x,datum,z,h,i)
     const c=[0xabc497,0x819b7f,0xbccf8f,0x98b984,0x99b49a][i%5]
     for(let n=0;n<3;n++){
       const top=n===2,tile=top?12+(i%4):(i+3*n)%12
@@ -104,6 +128,7 @@ export class Mesh {
         this.v(x+dx*cos(a)-dz*sin(a),y+datum,z+dx*sin(a)+dz*cos(a),
           top?0:-sin(a)*.6,top?1:.8,top?0:cos(a)*.6,c,
           (tile%4+u)*.25,1-((tile>>2)+1-v)*.25)
+        this.root.push(x,z)
       }
       this.ind.push(first,first+1,first+2,first,first+2,first+3)
     }
@@ -145,8 +170,9 @@ export class Mesh {
   }
   finish(){
     const pos=new Float32Array(this.pos),col=new Uint8Array(this.col.length/3*4)
-    for(let i=0,j=0;i<this.col.length;i+=3,j+=4){for(let k=0;k<3;k++)col[j+k]=round(this.col[i+k]*255);col[j+3]=255}
-    return {name:this.name,kind:this.kind,hits:this.hits,pos,norm:new Float32Array(this.norm),col,ind:pos.length/3<65535?new Uint16Array(this.ind):new Uint32Array(this.ind),uv:this.uv?new Float32Array(this.uv):null}
+    for(let i=0,j=0;i<this.col.length;i+=3,j+=4){for(let k=0;k<3;k++)col[j+k]=round(this.col[i+k]*255);col[j+3]=this.styles?this.styles[i/3]:255}
+    return {name:this.name,kind:this.kind,hits:this.hits,pos,norm:new Float32Array(this.norm),col,ind:pos.length/3<65535?new Uint16Array(this.ind):new Uint32Array(this.ind),uv:this.uv?new Float32Array(this.uv):null,
+      plants:this.plants,grown:this.grown,root:this.root?new Float32Array(this.root):null,lay:this.lay?new Float32Array(this.lay):null}
   }
 }
 export function makeModel(d,web=false){
@@ -205,6 +231,7 @@ export function makeModel(d,web=false){
     const factory=upgraded&&d.blocks.styles[id]==='1'
     const wall=batch(ns,factory?'shed':spec&&[0,2,6,7].includes(spec.form)?'village':'wall')
     const paint=factory?[0xc8d4d6,0xe5e4d9,0xbac8cb,0xdce1de][id%4]:pick(stone)
+    if(web)wall.style=(id*37+11)%250
     if(web&&spec){
       for(const mesh of [wall,cap]){
         mesh.hits??=[]

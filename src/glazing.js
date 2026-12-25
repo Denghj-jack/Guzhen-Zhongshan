@@ -1,14 +1,21 @@
 import * as T from 'three'
+import {fronts,frontVertex,frontCode,frontShade} from './facade.js'
 
 // Sky, street and an illustrative skyline sampled along the view reflection.
 // No extra render pass. Keep railings, spandrels and stone out of the mask.
+// Fronts near a walker are built up in detail by facade.js.
 export function glazing(material,curtainWall){
   material.customProgramCacheKey=()=>curtainWall?'curtain':'window'
   material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying float facadeHeight;\n'+shader.vertexShader.replace(
-      '#include <begin_vertex>','#include <begin_vertex>\nfacadeHeight = position.y;')
-    shader.fragmentShader='varying float facadeHeight;\n'+shader.fragmentShader.replace(
-      '#include <opaque_fragment>',`
+    Object.assign(shader.uniforms,fronts)
+    shader.vertexShader='varying float facadeHeight;\n'+frontVertex[0]+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\nfacadeHeight = position.y;'+frontVertex[1])
+    shader.fragmentShader='varying float facadeHeight;\n'+shader.fragmentShader
+      .replace('void main() {',frontCode(curtainWall)+'\nvoid main() {')
+      // Light first, colour afterwards.
+      .replace('#include <color_fragment>','#include <color_fragment>\nvec3 picture=diffuseColor.rgb;diffuseColor.rgb=vec3(1.);')
+      .replace('#include <opaque_fragment>',`
+      outgoingLight = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)*picture+totalEmissiveRadiance;
       vec3 eye = normalize(vViewPosition);
       vec3 R = inverseTransformDirection(reflect(-eye,normal),viewMatrix);
       float edge = pow(1.0-clamp(dot(eye,normal),0.0,1.0),3.0);
@@ -18,15 +25,15 @@ export function glazing(material,curtainWall){
       float az = R.x*17.0+R.z*12.0;
       float tower = fract(sin(floor(az)*21.345)*813.52);
       float elevation = facadeHeight*.007+R.y;
-      float built = smoothstep(tower*tower*.52-.08,tower*tower*.52+.015,elevation);
-      vec3 env = mix(vec3(.105,.155,.18)*(.6+.35*tower),sky,built);
+      float built_ = smoothstep(tower*tower*.52-.08,tower*tower*.52+.015,elevation);
+      vec3 env = mix(vec3(.105,.155,.18)*(.6+.35*tower),sky,built_);
       float sun = max(0.0,dot(R,normalize(vec3(-.87,1.05,.56))));
       env += vec3(1.,.89,.72)*(.22*pow(sun,12.)+1.1*pow(sun,96.));
       vec3 tint = mix(vec3(.4,.62,.75),vColor.rgb,.48);
       float reflection = emissiveColor.a*(${curtainWall?'.44':'.24'}+.42*edge);
       outgoingLight = mix(outgoingLight,env*tint,day*reflection)
                     + (1.0-day)*reflection*env*vec3(.04,.07,.14);
-      #include <opaque_fragment>`)
+      ${frontShade}`)
   }
 }
 

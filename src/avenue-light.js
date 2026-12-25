@@ -1,29 +1,31 @@
 import * as T from 'three'
+import {ground,groundVertex,groundCode} from './pavement.js'
 
 // World-space shading stays fixed on the ground as the camera moves. Fade
 // aggregate and joint lines with distance so they don't shimmer on phones.
+// Close to a walker pavement.js works out the road surface in detail.
 export function surface(material,kind){
   material.customProgramCacheKey=()=>kind
   material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying vec3 worldP;\n'+shader.vertexShader.replace(
-      '#include <begin_vertex>','#include <begin_vertex>\nworldP = position;')
+    Object.assign(shader.uniforms,ground)
+    const [tools,detail]=groundCode[kind]
+    shader.vertexShader=groundVertex(shader.vertexShader)
     shader.fragmentShader=`
-      varying vec3 worldP;
       float grit(vec2 u){
         vec3 p=fract(vec3(u.xyx)*vec3(.1031,.103,.0973));
         p+=dot(p,p.yzx+33.33);
         return fract((p.x+p.y)*p.z);
       }
-    `+shader.fragmentShader.replace('#include <opaque_fragment>',`
+    `+tools+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+detail).replace('#include <opaque_fragment>',`
       float D=length(vViewPosition);
       float detail=1.-smoothstep(60.,260.,D);
-      vec2 uv=mat2(.9963,-.086,.086,.9963)*worldP.xz;
-      float fleck=(grit(floor(uv*41.))-.5)*(1.-smoothstep(15.,58.,D));
+      vec2 uv=mat2(.9963,-.086,.086,.9963)*groundAt.xz;
+      float fleck=(grit(floor(uv*41.))-.5)*(1.-smoothstep(15.,58.,D))*(1.-near);
       ${kind==='road'?`
         float lane=abs(fract(uv.x*.266666)-.5);
         float wear=smoothstep(.01,.19,abs(lane-.21));
         float repairs=sin(uv.y*.4+sin(uv.x*1.3))*.021+sin(uv.x*4.+uv.y*.13)*.018;
-        outgoingLight*=.89+detail*(fleck*.31+.12*wear+repairs);
+        outgoingLight*=mix(.89+detail*(fleck*.31+.12*wear+repairs),1.,near);
       `:`
         vec2 tile=uv*vec2(.72,1.18);
         tile.x+=.5*mod(floor(tile.y),2.);

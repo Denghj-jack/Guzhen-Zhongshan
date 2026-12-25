@@ -149,6 +149,12 @@ function bench(solid,at){
   solid.block(at(1.96,0,.65,.59),1.82,1.89,steel)
 }
 
+// Every plant is also listed by kind, foot, height, width, depth and heading.
+// The street view of the web map draws its modelled trees (plants.js) from
+// this list in place of the simple shapes above.
+export const PLANTS=['ficus','ficus2','bauhinia','mango','palm','bush','hedge']
+const STREET=[0,2,1,3,0,1,2]
+
 export function avenue(batch,ways,lamps,inRoad){
   const west=[],east=[]
   for(const [,w,a] of ways)for(let i=2;i<a.length;i+=2){
@@ -163,6 +169,7 @@ export function avenue(batch,ways,lamps,inRoad){
   }
   const pavement=batch('中兴大道 · 石材铺地','ground'),detail=batch('中兴大道 · 街道设施')
   const leaves=batch('中兴大道 · 绿化','tree'),paint=batch('车道线','line')
+  const list=leaves.plants=[]
   const stone=0xc6c3b9
   // Leave dropped kerbs at cross streets, driveways and pedestrian crossings.
   const spans=[[-260,-121],[-28,308],[327,411],[623,639],[663,813],[876,895],[916,1000],[1027,1080],[1103,1258],[1281,1340]]
@@ -185,6 +192,7 @@ export function avenue(batch,ways,lamps,inRoad){
           const spread=min(width*.37,1.37),height=.5+.085*sin(3.23*j)+.045*cos(j*7)
           const tint=sin(j*.39)>0?0x4e783a:0x44713d
           crown(leaves,x+(u-x)*f,1.21,z+(v-z)*f,spread,height,tint,j)
+          list.push(6,x+(u-x)*f,.9,z+(v-z)*f,.72+height*.5,1.3,spread*2,angle)
         }
       }
       for(const side of [-1,1]){
@@ -211,13 +219,21 @@ export function avenue(batch,ways,lamps,inRoad){
           pavement.block(box(j,7.52,2.45,1.54),.86,1.04,0x858882,0xe1e1da)
           pavement.cap(box(j,7.52,2.19,1.28),1.055,0x675f4d)
           // Keep the western shop signs visible over the planting bed.
-          if(px>-85&&px<-62&&pz>75&&pz<112)
+          if(px>-85&&px<-62&&pz>75&&pz<112){
             crown(leaves,px,1.51,pz,.71,.63,0x548445,i+1)
-          else if(z<420&&i%3===1)palm(leaves,px,pz,7.1+sin(i),i)
-          else tree(leaves,px,pz,i)
+            list.push(5,px,1.03,pz,1.05,1.35,1.35,i)
+          }else if(z<420&&i%3===1){
+            palm(leaves,px,pz,7.1+sin(i),i)
+            list.push(4,px,.85,pz,10.6+sin(i)*1.1,0,0,i)
+          }else{
+            tree(leaves,px,pz,i)
+            const h=8.3+sin(i*4.21)*1.1
+            list.push(STREET[i%7],px,.85,pz,h,0,0,i*2.4)
+          }
           for(let step of [-.81,.81]){
             const [tx,tz]=at(j+step,7.52)
             crown(leaves,tx,1.36,tz,.52,.48,0x6b9347,i)
+            list.push(5,tx,1.02,tz,.62+.08*sin(i+step),.98,.98,i+step)
           }
           if(i%3===1&&j+7<len&&z<420){
             const [p,q]=at(j+5,7.41)

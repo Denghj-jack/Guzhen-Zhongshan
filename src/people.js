@@ -6,6 +6,7 @@
 // Model space: feet at y = 0, facing +Z.
 import * as T from 'three'
 import {gunzipSync,strFromU8} from 'fflate'
+import {lampCode,lampLook} from './lamps.js'
 const {PI,floor,max,min,hypot}=Math
 
 // Colour slots in the vertex data.
@@ -138,25 +139,34 @@ const posed=shader=>shader
 
 function dress(p,material){
   material.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,{bones:{value:data.bones},boxLow:{value:new T.Vector3().fromArray(p.lo)},boxSize:{value:p.size},atlas:{value:p.map}})
+    Object.assign(shader.uniforms,{bones:{value:data.bones},boxLow:{value:new T.Vector3().fromArray(p.lo)},boxSize:{value:p.size},atlas:{value:p.map}},lampLook)
     shader.vertexShader=skinning+`
 attribute vec2 wear;
 attribute vec4 aTop,aBottom,aHair;
 varying vec2 vSkinUv;
 varying float vShade;
+varying vec3 vBodyAt,vRest;
 flat varying float vSlot;
 flat varying vec3 vDye;
-`+posed(shader.vertexShader).replace('#include <uv_vertex>',`#include <uv_vertex>
-  vSkinUv=vec2(uv.x,uv.y);vShade=wear.x/255.;vSlot=wear.y;
+`+posed(shader.vertexShader).replace('#include <project_vertex>','#include <project_vertex>\nvBodyAt=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;').replace('#include <uv_vertex>',`#include <uv_vertex>
+  vRest=boxLow+position*boxSize;vSkinUv=vec2(uv.x,uv.y);vShade=wear.x/255.;vSlot=wear.y;
   // Garments and hair are grey with a mean of one half, so twice the dye
   // gives back the chosen colour.
   vDye=vSlot<.5?mix(vec3(1.),vec3(1.06,.95,.86),aTop.w)*(1.-.55*aTop.w):vSlot<1.5?aHair.rgb*2.:vSlot<2.5?aTop.rgb*2.:vSlot<3.5?aBottom.rgb*2.:vSlot<4.5?vec3(aBottom.w*2.):vec3(1.);`)
     shader.fragmentShader=`uniform sampler2D atlas;
 varying vec2 vSkinUv;
 varying float vShade;
+varying vec3 vBodyAt,vRest;
 flat varying float vSlot;
 flat varying vec3 vDye;
-`+shader.fragmentShader
+float dice(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+float drape(vec3 p){
+  vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  float a=mix(mix(mix(dice(i),dice(i+vec3(1.,0.,0.)),f.x),mix(dice(i+vec3(0.,1.,0.)),dice(i+vec3(1.,1.,0.)),f.x),f.y),
+    mix(mix(dice(i+vec3(0.,0.,1.)),dice(i+vec3(1.,0.,1.)),f.x),mix(dice(i+vec3(0.,1.,1.)),dice(i+vec3(1.)),f.x),f.y),f.z);
+  return 1.-abs(2.*a-1.);
+}
+`+lampCode+shader.fragmentShader
       .replace('#include <map_fragment>',`
   vec4 cloth=texture2D(atlas,vSkinUv);
   bool skin=vSlot<.5,hair=vSlot>.5&&vSlot<1.5;
@@ -164,6 +174,15 @@ flat varying vec3 vDye;
   // Light that enters skin comes out red, so creases stay warm.
   vec3 crease=skin?pow(vec3(vShade),vec3(.55,.95,1.15)):vec3(pow(vShade,1.1));
   diffuseColor.rgb*=cloth.rgb*vDye*crease;`)
+      .replace('#include <normal_fragment_maps>',`
+  // Folds in the cloth, close to the eye.
+  if(vSlot>1.5&&vSlot<3.5&&vViewPosition.z<16.){
+    vec3 q=vRest*vec3(8.,13.,8.);
+    float fold=(drape(q+.6*drape(q*.5))*.65+drape(q*2.3+7.)*.35)*.0075*(1.-smoothstep(9.,16.,vViewPosition.z));
+    vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);
+    float det=dot(sx,r1);
+    normal=normalize(abs(det)*normal-sign(det)*(dFdx(fold)*r1+dFdy(fold)*r2));
+  }`)
       .replace('#include <roughnessmap_fragment>','float roughnessFactor=skin?.52:hair?.42:vSlot<3.5?.88:vSlot<4.5?.55:vSlot<5.5?.12:.3;')
       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
   if(skin){
@@ -173,6 +192,10 @@ flat varying vec3 vDye;
       reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(.10,.018,.006)*directionalLights[0].color*smoothstep(-.35,.05,turn)*(1.-smoothstep(.05,.5,turn))*vShade;
     #endif
   }`)
+      .replace('#include <opaque_fragment>',`
+  outgoingLight+=diffuseColor.rgb*vShade*lampsAt(vBodyAt,inverseTransformDirection(normal,viewMatrix));
+  #include <opaque_fragment>
+  if(gl_FragColor.a>.9)gl_FragColor.a=2.;`)
   }
   material.customProgramCacheKey=()=>'people'
   return material
@@ -268,12 +291,14 @@ export const rowAt=(clip,phase)=>{phase+=clip.lead;return clip.row+(phase-floor(
 export const cycles=(clip,speed,scale,dt)=>dt*speed/(clip.stride*scale)
 
 // Clothes seen on the street: mostly quiet colours with a few bright ones.
+// Suits and work clothes are one garment and come in their own colours.
 const tops=[0xf1f0ec,0xdad8d2,0x23262b,0x1a1b1e,0x2e4a6b,0x7f98b0,0x9fb7a4,0xb9372f,0xe2b13f,0x5b6068,0xd9a3a3,0x37573f,0x8a6f57,0xc8d4de,0x50435f]
+const suits=[0x23262b,0x2b3445,0x3d434d,0x6c7078,0x958c7e,0x1c2230,0x54463e],overalls=[0x33475f,0x5d6266,0x7a5333,0x434f42,0xb5622a,0x2a2d33]
 const bottoms=[0x1d2733,0x27303b,0x3d5470,0x5a7391,0x191a1c,0x2f2f31,0x8b7d68,0xb8ad98,0x4b4f45]
 const hairs=[0x120e0c,0x17110e,0x1d1512,0x2a1b14,0x46301f]
-export function outfit(random,old=false){
-  const pick=a=>a[floor(random()*a.length)]
-  return {top:dye(pick(tops)),bottom:dye(pick(bottoms)),hair:dye(old&&random()<.7?0x5d5a57:pick(hairs)),
+export function outfit(random,id=''){
+  const pick=a=>a[floor(random()*a.length)],old=id==='uncle'||id==='auntie'
+  return {top:dye(pick(id==='sales'||id==='office'?suits:id==='worker'?overalls:tops)),bottom:dye(pick(bottoms)),hair:dye(old&&random()<.7?0x5d5a57:pick(hairs)),
     tan:max(0,random()*1.1-.45),shoe:random()<.5?.72:.1+random()*.2}
 }
 export const heroLook={top:dye(0x4d5a45),bottom:dye(0x2b3a52),hair:dye(0x15100d),tan:.12,shoe:.62}

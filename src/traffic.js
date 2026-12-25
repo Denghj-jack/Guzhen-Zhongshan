@@ -347,23 +347,26 @@ function numberPlates(scene){
   let n=0
   return {
     reset(){n=0;ob.visible=false},
-    add(m,id){
+    // `spots` are the places of the front and rear plate as [x, height].
+    add(m,id,spots=[[2.298,.455],[-2.298,.455]]){
       if(n>=capacity*8)return
       for(let side=-1;side<=1;side+=2)for(let j=0;j<4;j++){
-        const right=j===1||j===2,top=j>1
-        q.set(side*2.298,top?.52:.39,(right?-.22:.22)*side).applyMatrix4(m)
+        const right=j===1||j===2,top=j>1,[x,y]=spots[side>0?0:1]
+        q.set(x+side*.012,y+(top?.065:-.065),(right?-.22:.22)*side).applyMatrix4(m)
         position.setXYZ(n,q.x,q.y,q.z)
         uv.setXY(n++,(id%4+(right?.99:.01))/4,1-((id>>2)+(top?.01:.99))/8)
       }
     },
-    finish(){
-      ob.visible=n>0;geometry.setDrawRange(0,n*1.5)
+    finish(night){
+      ob.visible=n>0;geometry.setDrawRange(0,n*1.5);ob.material.color.setScalar(night?.3:.8)
       if(n)position.needsUpdate=uv.needsUpdate=true
     }
   }
 }
 
-export function createTraffic(scene,d,mobile,junctions=[]){
+// `motors` draws the finer cars near a walker (cars.js); set `traffic.fine` to
+// the distance they are used within, in metres.
+export function createTraffic(scene,d,mobile,junctions=[],motors=null){
   const lanes=makeLanes(d,junctions),batches=[],matrix=new T.Matrix4(),clip=new T.Frustum()
   const bounds=new T.Sphere(new T.Vector3(),11)
   const paint=new T.MeshPhongMaterial({side:T.DoubleSide,vertexColors:true,shininess:38,specular:0x3b454a})
@@ -389,12 +392,13 @@ export function createTraffic(scene,d,mobile,junctions=[]){
   const contact=batch(shade,new T.MeshBasicMaterial({...translucent,opacity:.48}),limit)
   const pools=batch(beams,new T.MeshBasicMaterial({...translucent,blending:T.AdditiveBlending}),limit)
   const halo=batch(glow,pools.material,128)
-  // Headlights, projection and contact shadow all follow the same transforms.
-  contact.instanceMatrix=pools.instanceMatrix=lamp.instanceMatrix
+  // Projected light and contact shadow follow the same transforms.
+  pools.instanceMatrix=contact.instanceMatrix
+  const fine=new T.Matrix4()
   const plates=numberPlates(scene)
   let last=-Infinity,shown=false,clock=0
   const near=[]
-  traffic.nearby=near;traffic.player=null;traffic.casters=models.map(m=>m.a)
+  traffic.nearby=near;traffic.player=null;traffic.fine=0;traffic.casters=models.map(m=>m.a)
   return traffic
   function traffic(t,cam,focus,night,changed){
     const dt=min(.25,max(0,(t-(clock||t))*.001));clock=t
@@ -402,7 +406,7 @@ export function createTraffic(scene,d,mobile,junctions=[]){
     const dist=cam.position.distanceTo(focus)
     if(dist>6000){
       if(!shown)return false
-      plates?.reset()
+      plates?.reset();motors?.rest()
       for(const ob of batches)ob.visible=false
       shown=false;return true
     }
@@ -411,7 +415,7 @@ export function createTraffic(scene,d,mobile,junctions=[]){
     last=t
     cam.updateMatrixWorld()
     clip.setFromProjectionMatrix(matrix.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
-    plates?.reset()
+    plates?.reset();motors?.begin()
     for(const ob of batches)ob.count=0
     lamps.color.set(night?0xffffff:0xbec6c9)
     for(const {p,cars,sphere,length,reverse,k} of lanes){
@@ -427,6 +431,14 @@ export function createTraffic(scene,d,mobile,junctions=[]){
         const scale=car.size*(1+min(.32,max(0,(range-550)*.0001)))
         const sx=scale*(car.kind===4?1.32:car.kind===2?1.12:1),y=.69+k*.042
         matrix.set(dx*sx,0,-dz*scale,x, 0,scale,0,y, dz*sx,0,dx*scale,z, 0,0,0,1)
+        contact.setMatrixAt(contact.count++,matrix)
+        if(range<traffic.fine){
+          const at=motors.add(car.kind,x,y,z,dx,dz,car.size,car.color,range<traffic.fine*.2,car.at/.34,0,car.brake?1:0,night?1:0)
+          if(at){
+            if(range<65)plates?.add(fine.copy(at),car.id,motors.plates(car.kind))
+            continue
+          }
+        }
         if(range<65)plates?.add(matrix,car.id)
         if(night&&range<130&&halo.count<128)halo.setMatrixAt(halo.count++,matrix)
         body.setMatrixAt(body.count,matrix);body.setColorAt(body.count,car.color)
@@ -434,8 +446,9 @@ export function createTraffic(scene,d,mobile,junctions=[]){
         lamp.setMatrixAt(lamp.count++,matrix)
       }
     }
-    plates?.finish()
-    pools.count=night?lamp.count:0;contact.count=lamp.count
+    plates?.finish(night);motors?.finish()
+    // The street picture lights the road itself (lamps.js).
+    pools.count=night&&!traffic.fine?contact.count:0
     for(const ob of batches){
       ob.visible=ob.count>0
       if(!ob.visible)continue
@@ -443,8 +456,8 @@ export function createTraffic(scene,d,mobile,junctions=[]){
         attr.clearUpdateRanges();attr.addUpdateRange(0,ob.count*attr.itemSize);attr.needsUpdate=true
       }
     }
-    const redraw=shown||lamp.count>0
-    shown=lamp.count>0
+    const redraw=shown||contact.count>0
+    shown=contact.count>0
     return redraw
   }
 }
@@ -479,6 +492,7 @@ export function simulateLanes(lanes,dt,blockers,near=[],time=0){
         if(abs(me.x-x)<60&&abs(me.z-z)<60)near.push([x,z,dx,dz,car.v])
       }
       const want=max(0,min(speed,(gap-2)*.9))
+      car.brake=want<car.v-.35||want<.1&&car.v<.5
       car.v+=max(-9*dt,min(2.6*dt,want-car.v))
       if(gap<.3)car.v=0
     }

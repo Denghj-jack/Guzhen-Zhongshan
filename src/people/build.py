@@ -270,6 +270,8 @@ def build(sp):
             c=components(ids[quads],len(key))[ids]
             for k in np.unique(c):
                 y=pos[vmap[c==k]][:,1];slot[c==k]=TOP if y.max()>waist+.12 or y.min()>waist+.02 else BOTTOM
+                # Shirt and trousers modelled in one piece part at the belt.
+                if y.max()>waist+.12 and y.min()<waist-.35 and 'worksuit' not in name:slot[(c==k)&(pos[vmap][:,1]<waist+.03)]=BOTTOM
         else:slot[:]={'hair':HAIR,'eyebrows':HAIR,'eyelashes':HAIR,'eyes':EYE,'skin':SKIN}[kind]
         if kind=='skin':slot[skull[vmap]]=HAIR
         cloth_=shaded(kind,name,im,True) if kind=='clothes' else im
@@ -281,7 +283,7 @@ def build(sp):
             l=lin(a[...,:3]);A3=np.array({'young_asian_male':(.45,.27,.18),'young_asian_female':(.54,.34,.24),'middleage_asian_male':(.40,.235,.15),'middleage_asian_female':(.50,.305,.21),'old_asian_male':(.37,.22,.145),'old_asian_female':(.44,.27,.185)}[name],np.float32)
             h_,w_=a.shape[:2];nk=rg['head'][names.index('Neck1')]
             fc=[i for i in np.unique(quads) if nk[1]+.03<pos[vmap[i]][1]<nk[1]+.17 and pos[vmap[i]][2]>nk[2]+.07 and not skull[vmap[i]]]
-            me_=l[np.clip(((1-uv[fc][:,1])*h_).astype(int),0,h_-1),np.clip((uv[fc][:,0]*w_).astype(int),0,w_-1)];me_=me_[me_.sum(1)>.2].mean(0);g=l@np.array([.3,.59,.11],np.float32);sat=.92
+            me_=l[np.clip(((1-uv[fc][:,1])*h_).astype(int),0,h_-1),np.clip((uv[fc][:,0]*w_).astype(int),0,w_-1)];me_=me_[me_.sum(1)>.2].mean(0);g=l@np.array([.3,.59,.11],np.float32);sat=.70
             l=(g[...,None]*(1-sat)+l*sat);me_=me_@np.array([.3,.59,.11])*(1-sat)+me_*sat
             k_=np.array([.3,.59,.11]);a=a.copy();a[...,:3]=enc(l*(A3@k_)/(me_@k_))
         if kind in('eyebrows','eyelashes'):a=a.copy();a[...,:3]=.5 if kind=='eyebrows' else .2

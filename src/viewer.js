@@ -3,7 +3,7 @@ import {profile,forms,isCustom} from './dwellings.js'
 import {gardenMaterial,canalReflection} from './estate-view.js'
 import {residences} from './estates.js'
 import {landCover,landMaterial} from './ground.js'
-import {greenery} from './foliage.js'
+import {greenery,greeneryShadow,cleared} from './foliage.js'
 import {streetCamera} from './street-view.js'
 import {streetMaterial,reflectedLight} from './avenue-light.js'
 import {avenueArt} from './avenue-art.js'
@@ -13,6 +13,9 @@ import {trafficLights} from './signals.js'
 import signalData from '../data/signals.json'
 import {streetLights} from './streets.js'
 import {glazing,signs} from './glazing.js'
+import {fronts} from './facade.js'
+import {ground} from './pavement.js'
+import {LAMPS,setLamps} from './lamps.js'
 import {housing} from './homes.js'
 import {townAt,years,dates} from './history.js'
 import basePlaces from '../data/places.json'
@@ -33,6 +36,8 @@ import {crowd as makeCrowd} from './crowd.js'
 import {streetSound,rainField} from './ambience.js'
 import {QUALITY,chooseQuality} from './quality.js'
 import {loadPeople} from './people.js'
+import {loadPlants,garden} from './plants.js'
+import {loadCars,fleet,gleam} from './cars.js'
 import {movingShadows} from './shadows.js'
 import {film} from './film.js'
 const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round,hypot}=Math
@@ -86,7 +91,7 @@ let lastShadow=new V(100000,0,0),shadowSpan=0
 function skyPosition(force=false){
   const dist=cam.position.distanceTo(focus)
   const low=avenue.active||walk.active
-  let span=low?max(170,cam.position.y*3.65):max(460,min(7600,dist*.86))
+  let span=low?max(130,cam.position.y*3.65):max(460,min(7600,dist*.86))
   sun.shadow.normalBias=low?.074:.55
   sun.shadow.bias=low?-.000025:-.00014
   if(!force&&lastShadow.distanceTo(focus)<span*.21&&abs(span-shadowSpan)<span*.34)return
@@ -101,6 +106,8 @@ let needs=true
 for(let [key,dat] of Object.entries(TX)){
   const t=new T.TextureLoader().load(dat,()=>{needs=true})
   t.wrapS=t.wrapT=T.RepeatWrapping;t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;tex[key]=t
+  // Storeys count down from the roof, like the rows of these pictures.
+  if(/^(wall|village|glass)/.test(key))t.flipY=false
 }
 function mat(k){
   if(materials[k])return materials[k]
@@ -129,6 +136,7 @@ const lightCanvas=lightPoolCanvas()
 const reflect=canalReflection(r,scene,cam,sun,sky,dome,mobile)
 const city=new T.Group()
 scene.add(city)
+const trees=garden(scene,shadows,cleared),motors=fleet(scene,shadows,[14,90])
 let loadedYear=0,dots,traffic,art,pools,signals
 function addMesh(m,pick=true){
   const geo=new T.BufferGeometry()
@@ -137,8 +145,11 @@ function addMesh(m,pick=true){
   geo.setAttribute('color',new T.BufferAttribute(m.col,4,true))
   geo.setIndex(new T.BufferAttribute(m.ind,1))
   if(m.uv)geo.setAttribute('uv',new T.BufferAttribute(m.uv,2))
+  if(m.root)geo.setAttribute('root',new T.BufferAttribute(m.root,2))
+  if(m.lay)geo.setAttribute('lay',new T.BufferAttribute(m.lay,3))
   const ob=new T.Mesh(geo,mat(m.kind));ob.name=m.name
   ob.castShadow=['village','wall','glass','tree','solid','roof','diamond','grove','shed','clay','sheet'].includes(m.kind);ob.receiveShadow=true
+  if(m.kind==='grove')ob.customDepthMaterial=cardShadow||=greeneryShadow()
   if(m.name==='灯都华庭'&&!['water','ground','garden'].includes(m.kind))ob.layers.enable(2)
   if(m.hits)ob.userData.hits=m.hits
   if(pick&&(ob.castShadow||m.hits))blocks.push(ob)
@@ -146,7 +157,7 @@ function addMesh(m,pick=true){
   return ob
 }
 
-let closeUp,staticMeshes=[],wallBuild=null,wallReady=false,wallPrev=null
+let lampSpots=[],lampLevel=0,cardShadow=null,closeUp,staticMeshes=[],wallBuild=null,wallReady=false,wallPrev=null
 function install(){
   landCover(ARCHIVE[years.indexOf(d.year)],()=>{needs=true})
   const kept=new Set(Object.values(materials)),disposed=new Set()
@@ -162,10 +173,11 @@ function install(){
   wallPrev=walk?.active&&wallReady?wallBuild:null
   wallReady=false
   staticMeshes=makeModel(d,true);wallBuild=null
-  for(const m of staticMeshes)addMesh(m)
+  const drawn=new Map(staticMeshes.map(m=>[m,addMesh(m)]))
+  trees.plant(staticMeshes,m=>drawn.get(m))
   closeUp=d.year>=2025?nearby(d,mobile,m=>addMesh(m,false)):null
   const lights=new T.BufferGeometry()
-  const bulbs=streetLights(d)
+  const bulbs=lampSpots=streetLights(d)
   lights.setAttribute('position',new T.Float32BufferAttribute(bulbs,3))
   pools=d.year>=2025?reflectedLight(city,bulbs):null
   art=d.year>=2025?avenueArt(city,d):null
@@ -174,7 +186,8 @@ function install(){
   if(d.year>=2025)signs(city)
   signals=d.year>=2025?trafficLights(city,d,signalData.junctions):null
   for(const m of traffic?.casters||[])shadows.remove(m)
-  traffic=d.year>=2025?createTraffic(city,d,mobile,signals?.groups):null
+  motors.rest()
+  traffic=d.year>=2025?createTraffic(city,d,mobile,signals?.groups,motors):null
   for(const m of traffic?.casters||[])shadows.add(m)
   loadedYear=d.year
   if(walk?.active){crowd.reset(d,QUALITY[quality].crowd);walk.rebuilt()}
@@ -211,7 +224,7 @@ function shade(u){
   const b=u>=.5,wet=weather==='rain'?1:0,mist=weather==='fog'?1:wet*.5
   dusk=u
   if(dots){dots.visible=lamps>0;dots.material.opacity=.93*lamps}
-  if(pools)pools.visible=lamps>.5
+  lampLevel=lamps
   art?.(lamps>.5)
   night=b;document.body.classList.toggle('night',b)
   pressed('night',u>=1&&!duskRun);pressed('day',u<=0&&!duskRun);pressed('dusk',!!duskRun||u>0&&u<1)
@@ -220,31 +233,71 @@ function shade(u){
   haze.copy(through(0xd5e8ee,0xf0c6a0,0x152644,u)).lerp(grey,max(mist,.85*wet));scene.fog.color.copy(haze)
   dome.material.uniforms.horizon.value.copy(through(0xfff4df,0xffa766,0x26334d,u)).lerp(grey,max(mist,.85*wet))
   sky.color.copy(through(0xe5f4ff,0xffd9b8,0x8397e1,u));sky.groundColor.copy(through(0xe6d3bf,0xd9a98a,0x595481,u))
-  sky.intensity=(1.31+(.39-1.31)*u)*(1-.12*max(wet,mist))
-  sun.color.copy(through(0xffeed2,0xffa062,0x9cbfff,u));sun.intensity=(2.48+(.46-2.48)*u)*(1-.62*max(wet,mist*.8))
+  skyLight=(1.31+(.39-1.31)*u)*(1-.12*max(wet,mist))
+  sun.color.copy(through(0xffeed2,0xffa062,0x9cbfff,u));sunLight=(2.48+(.46-2.48)*u)*(1-.62*max(wet,mist*.8))
+  exposeFor(avenue.active||walk.active)
   for(const [k,m] of Object.entries(materials)){
     const w=SKYLIT.has(k)?u:lamps,[de,di,dc]=looks(k,false),[ne,ni,nc]=looks(k,true)
     m.emissive.copy(blend(de,ne,w));m.color.copy(blend(dc,nc,w))
     if(di!==undefined||ni!==undefined)m.emissiveIntensity=(di??ni)+((ni??di)-(di??ni))*w
     if(wet&&(k==='road'||k==='paving'||k==='line'))m.color.multiplyScalar(.7)
+    // At street level the lamps light the ground (film.js); it does not glow.
+    if(wasLow&&(k==='road'||k==='paving'||k==='line'))m.emissive.setScalar(0)
+    // Simple trees in the distance match the modelled ones better a little darker.
+    if(wasLow&&(k==='tree'||k==='grove'))m.color.multiply(ca.setRGB(.66,.62,.60))
   }
   sunDip=Math.sin(u*Math.PI)
   skyPosition(true)
+  const s=dome.material.uniforms
+  s.sunColour.value.copy(sun.color).multiplyScalar((1-.94*max(0,u*2-1))*(1-max(wet,mist)))
+  s.sunDirection.value.copy(sun.position).sub(sun.target.position).normalize()
+  s.cover.value=.42+.5*max(wet,mist);s.stars.value=.45*max(0,u*2-1)*(1-max(wet,mist))
   needs=true;updateMini()
+}
+// The street has a stronger sun and deeper shade than the map.
+let skyLight=1.31,sunLight=2.48,wasLow=false
+function exposeFor(low){
+  sky.intensity=skyLight*(low?.70+.35*dusk:1);sun.intensity=sunLight*(low?1.45-.35*dusk:1)
 }
 // Air and light for the street picture (film.js), from the time and weather.
 const air={hazeColour:new T.Color(),sunColour:new T.Color(),horizon:new T.Color(),zenith:new T.Color(),shadeTint:new T.Color(),
-  hazeAmount:0,hazeHeight:60,wet:0,rain:0,gloss:0,exposure:1,bloom:.4,night:0,shafts:true}
+  hazeAmount:0,hazeHeight:60,wet:0,rain:0,gloss:0,exposure:1,bloom:.4,night:0,shafts:true,
+  nightLight:new T.Color()}
+// The lamps closest to the eye. The last of them fade out before others take
+// over. The headlamps of the nearest cars light a patch of road ahead of them.
+let lampsAt=null,lampsNear=[]
+const CARS=4
+function nearLamps(){
+  const {x,z}=cam.position
+  if(!lampsAt||lampsAt.spots!==lampSpots||lampsAt.level!==lampLevel||hypot(lampsAt.x-x,lampsAt.z-z)>1.5){
+    lampsAt={x,z,spots:lampSpots,level:lampLevel}
+    const near=[],room=LAMPS-CARS
+    if(lampLevel>0)for(let i=0;i<lampSpots.length;i+=3){
+      const far=hypot(lampSpots[i]-x,lampSpots[i+2]-z)
+      if(far<90)near.push([far,i])
+    }
+    near.sort((a,b)=>a[0]-b[0])
+    const reach=min(90,near[room]?.[0]??90)
+    lampsNear=near.slice(0,room).map(([far,i])=>[lampSpots[i],lampSpots[i+1],lampSpots[i+2],2.5*lampLevel*min(1,(reach-far)/(reach*.2))])
+  }
+  if(lampLevel<=.2||!traffic)return lampsNear
+  const cars=traffic.nearby.map(([u,v,dx,dz])=>[hypot(u-x,v-z),u+dx*6.8,v+dz*6.8]).sort((a,b)=>a[0]-b[0]).slice(0,CARS)
+  return lampsNear.concat(cars.map(([far,u,v])=>[u,2.3,v,.55*min(1,(60-far)/15)]).filter(l=>l[3]>0))
+}
 function streetLook(){
   const u=dusk,wet=weather==='rain'?1:0,mist=weather==='fog'?1:0
   air.hazeColour.copy(haze);air.horizon.copy(dome.material.uniforms.horizon.value);air.zenith.copy(bg)
   air.sunColour.copy(sun.color).multiplyScalar(sun.intensity*.5*(1-u*.8))
-  air.shadeTint.set(.30,.33,.40)
-  air.hazeAmount=.0011+.0006*sin(u*PI)+wet*.0035+mist*.017
+  air.shadeTint.set(.24,.27,.34)
+  air.hazeAmount=.00065+.0007*sin(u*PI)+wet*.0035+mist*.017
   air.hazeHeight=60+mist*20
-  air.wet=wet;air.rain=wet;air.gloss=.10
-  air.exposure=1.15+u*.55;air.bloom=.35+u*.35;air.night=u
+  air.wet=wet;air.rain=wet;air.gloss=0
+  air.exposure=1.0+u*.72;air.bloom=.42+u*.5;air.night=u
   air.shafts=!wet&&!mist&&u<.75
+  setLamps(nearLamps(),lampLevel>.2||wet||mist?walk.beam:null)
+  air.nightLight.copy(sky.color).multiplyScalar(sky.intensity*.32).add(ca.copy(sun.color).multiplyScalar(sun.intensity*.12))
+  gleam.gleamHorizon.value.copy(air.horizon);gleam.gleamZenith.value.copy(bg);gleam.gleamLamps.value=u>.45?1:0
+  gleam.gleamGround.value.setScalar(.16).multiply(sky.color).multiplyScalar(.35*sky.intensity+.3*sun.intensity)
   return air
 }
 function lighting(b){duskRun=null;shade(b?1:0)}
@@ -300,13 +353,15 @@ const walls=complete=>{
 }
 const crowd=makeCrowd(scene,shadows),sound=streetSound()
 let rain=null
-const walk=walker({stage,cam,controls,scene,mobile,shadows,town:()=>d,walls,
+const walk=walker({stage,cam,controls,scene,mobile,shadows,posts:()=>trees.trunks,dark:()=>dusk>.4||weather!=='clear',town:()=>d,walls,
   floors:()=>wallReady?wallBuild.floors:wallPrev?.floors||null,ready:()=>wallReady||!!wallPrev,
   others:()=>traffic?.nearby||[],
   step:(kind,amount)=>kind==='foot'?sound.foot(amount):sound.hit(amount),
   redraw:()=>{needs=true},exit:()=>leaveWalk()})
 // The bodies are fetched the first time somebody walks or drives.
-const meetPeople=()=>loadPeople(PEOPLE,()=>{needs=true}).catch(e=>console.warn(e))
+const meetPeople=()=>{
+  for(const load of [loadPeople,loadPlants,loadCars])load(STREET,()=>{needs=true}).catch(e=>console.warn(e))
+}
 function startWalk(driving=false){
   if(aerial)return
   cancel();clearSelection();view('')
@@ -974,7 +1029,12 @@ function openLocation(){
   }
 }
 openLocation()
-if((endpoint.has('walk')||endpoint.has('drive'))&&!aerial)startWalk(endpoint.has('drive'))
+if((endpoint.has('walk')||endpoint.has('drive'))&&!aerial){
+  startWalk(endpoint.has('drive'))
+  // ?walk=1&at=x,z,degrees starts at an exact spot, facing clockwise from north.
+  const [x,z,turn]=(endpoint.get('at')||'').split(',').map(Number)
+  if(Number.isFinite(x+z))walk.open(x,z,(turn||0)*PI/180,endpoint.has('drive'),true)
+}
 if(['rain','fog'].includes(endpoint.get('weather')))setWeather(endpoint.get('weather'))
 if(endpoint.get('light')==='night')lighting(true)
 if(endpoint.get('light')==='dusk')startDusk()
@@ -996,6 +1056,7 @@ function loop(t){
   if(document.hidden||mobile&&t-lastDraw<30)return
   const dt=min(.1,(t-(lastTick||t))/1000);lastTick=t
   const low=avenue.active||walk.active
+  if(low!==wasLow){wasLow=low;shade(dusk)}
   if(duskRun){
     const f=min(1,(t-duskRun.t0)/duskRun.ms),u=duskRun.from+(1-duskRun.from)*f
     if(f>=1){duskRun=null;shade(1)}
@@ -1009,7 +1070,7 @@ function loop(t){
     if(traffic)traffic.player=walk.blockers
     const [x,z]=walk.position
     if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null,wallReady?wallBuild.floors:wallPrev?.floors||null,
-      cam.position,QUALITY[quality].near))needs=true
+      cam.position,QUALITY[quality].near,trees.trunks))needs=true
     listen();watchSpeed(t)
   }else frameStart=0
   if(rain){rain.update(t,cam,walk.active||avenue.active||pose().dist<600?1:0);needs=true}
@@ -1027,7 +1088,8 @@ function loop(t){
   }
   if(materials.water?.userData.clock)materials.water.userData.clock.value=(t%120000)*.001
   if(!aerial&&signals?.update(t*.001))needs=true
-  if(!aerial&&traffic?.(t,cam,focus,night,needs))needs=true
+  if(traffic)traffic.fine=low?QUALITY[quality].cars:0
+  if(!aerial&&traffic?.(t,cam,focus,night||low&&weather!=='clear',needs))needs=true
   if(!needs)return
   const p=pose()
   if(dots)dots.material.size=low?5.5:min(112,max(9,p.dist*.011))
@@ -1047,6 +1109,16 @@ function loop(t){
   if(!aerial&&closeUp&&!flight&&closeUp(focus,p.dist))r.shadowMap.needsUpdate=true
   skyPosition()
   reflect(avenue.keyName==='villa',night,materials.water)
+  const Q=QUALITY[quality]
+  exposeFor(low)
+  if(low){
+    const [x,z]=walk.active?walk.position:avenue.centre
+    if(!aerial&&trees.around(x,z,Q.trees))r.shadowMap.needsUpdate=true
+    cam.updateMatrixWorld();trees.draw(cam,Q.near*1.4,t*.001%3600,weather==='rain'?1.7:1)
+  }else{trees.rest();motors.rest()}
+  // Painted pools of light stand in for lamps on the map.
+  if(pools)pools.visible=lampLevel>.5&&!low
+  fronts.frontReach.value=low?Q.fronts:0;ground.groundReach.value=low?Q.ground:0
   shadows.frame(low,r.shadowMap.needsUpdate)
   if(low){
     // The street picture has its own haze.

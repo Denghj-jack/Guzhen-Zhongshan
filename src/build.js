@@ -159,20 +159,21 @@ if(existsSync('src/viewer.js')&&existsSync('src/template.html')){
   // files for the online page so that the browser fetches them only when shown.
   const stills=[1,2,3].map(i=>['data/备用视图/'+i+'.jpg','media/still-'+i+'.jpg','image/jpeg'])
   const archive=years.map(y=>['data/history/'+y+'.webp','media/'+y+'.webp','image/webp'])
-  // People for the street: bodies, motion and one texture each (src/people).
-  const people=readdirSync('data/people').filter(f=>/\.(bin|webp)$/.test(f))
+  // Models for the street, fetched when somebody first walks or drives:
+  // people (src/people), trees (src/plants) and cars (src/cars).
+  const models=['people','plants','cars'].flatMap(dir=>readdirSync('data/'+dir).filter(f=>/\.(bin|webp)$/.test(f)).map(f=>[f,'data/'+dir+'/'+f]))
   const kind=f=>f.endsWith('.webp')?'image/webp':'application/octet-stream'
-  const cast=f=>JSON.stringify(Object.fromEntries(people.map(name=>[name,f(name)])))
+  const street=f=>JSON.stringify(Object.fromEntries(models.map(([name,file])=>[name,f(name,file)])))
   const inline=list=>JSON.stringify(list.map(([file,,type])=>'data:'+type+';base64,'+readFileSync(file).toString('base64')))
   const linked=list=>JSON.stringify(list.map(([,url])=>url))
-  const page=(pack,stillList,archiveList,peopleList)=>template.replace('/*BUNDLE*/',()=>pack+payload+'const STILLS='+stillList+';const ARCHIVE='+archiveList+';const PEOPLE='+peopleList+';'+outputFiles[0].text.replace(/<\/script/ig,'<\\/script'))
+  const page=(pack,stillList,archiveList,streetList)=>template.replace('/*BUNDLE*/',()=>pack+payload+'const STILLS='+stillList+';const ARCHIVE='+archiveList+';const STREET='+streetList+';'+outputFiles[0].text.replace(/<\/script/ig,'<\\/script'))
   const html=page('const PACK="'+scene.toString('base64')+'";',inline(stills),inline(archive),
-    cast(name=>'data:'+kind(name)+';base64,'+readFileSync('data/people/'+name).toString('base64')))
-  const online=page('const PACK=null,PACK_URL="media/scene.bin";',linked(stills),linked(archive),cast(name=>'media/people/'+name))
+    street((name,file)=>'data:'+kind(name)+';base64,'+readFileSync(file).toString('base64')))
+  const online=page('const PACK=null,PACK_URL="media/scene.bin";',linked(stills),linked(archive),street(name=>'media/street/'+name))
   writeFileSync('灯都古镇.html',html)
-  mkdirSync('dist/media/people',{recursive:true});writeFileSync('dist/index.html',html);writeFileSync('dist/online.html',online)
+  mkdirSync('dist/media/street',{recursive:true});writeFileSync('dist/index.html',html);writeFileSync('dist/online.html',online)
   for(const [file,url] of stills.concat(archive))writeFileSync('dist/'+url,readFileSync(file))
-  for(const name of people)writeFileSync('dist/media/people/'+name,readFileSync('data/people/'+name))
+  for(const [name,file] of models)writeFileSync('dist/media/street/'+name,readFileSync(file))
   writeFileSync('dist/media/scene.bin',scene)
   console.log('HTML',Buffer.byteLength(html),'online',Buffer.byteLength(online))
 }

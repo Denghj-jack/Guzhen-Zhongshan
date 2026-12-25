@@ -5,6 +5,7 @@
 // Used while walking, driving and in the fixed street views; the map view
 // draws straight to the screen as before.
 import * as T from 'three'
+import {lampCode,lampLook} from './lamps.js'
 
 const quad=`varying vec2 uv0;void main(){uv0=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`
 // Shared: world position from the depth buffer.
@@ -79,9 +80,11 @@ void main(){
   gl_FragColor=vec4(c/sum,0.,1.);
 }`
 
-// Colour with contact shade, reflections on the ground and haze.
+// Colour with contact shade, lamp light, reflections on the ground and haze.
 const airCode=`${space}
 uniform sampler2D colour,shade;
+uniform vec3 nightLight;
+${lampCode}
 uniform vec3 hazeColour,sunColour,sunDirection,horizon,zenith,shadeTint;
 uniform float hazeAmount,hazeHeight,wet,time,rain,gloss;
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -92,10 +95,10 @@ vec3 skyAt(vec3 r){
   return c+sunColour*(.05*pow(max(0.,dot(r,sunDirection)),24.)+.5*pow(max(0.,dot(r,sunDirection)),400.));
 }
 // Walk along the mirrored ray in screen space until something is behind it.
-vec4 mirror(vec3 P,vec3 R,float start){
+vec4 mirror(vec3 P,vec3 R,float start,float blur){
   float t=.12+start*.02,last=0.;
   float jitter=dither(gl_FragCoord.xy);
-  t*=1.+jitter*.35;
+  t*=1.+jitter*.18;
   for(int i=0;i<STEPS;i++){
     vec3 q=P+R*t;
     vec4 s=viewProject*vec4(q,1.);
@@ -114,7 +117,7 @@ vec4 mirror(vec3 P,vec3 R,float start){
         }
         vec4 u=viewProject*vec4(P+R*b,1.);uv=u.xy/u.w*.5+.5;
         vec2 edge=smoothstep(vec2(0.),vec2(.08),uv)*smoothstep(vec2(0.),vec2(.05),1.-uv);
-        return vec4(min(texture2D(colour,uv).rgb,vec3(6.)),edge.x*edge.y);
+        return vec4(min(textureLod(colour,uv,blur*smoothstep(0.,6.,b)).rgb,vec3(6.)),edge.x*edge.y);
       }
     }
     last=t;t=t*1.19+.09;
@@ -122,13 +125,31 @@ vec4 mirror(vec3 P,vec3 R,float start){
   }
   return vec4(0.);
 }
+// Lamp light on whatever does not light itself (lamps.js). What the moonlight
+// shows of a surface tells its colour.
+vec3 lampLight(vec3 c,vec3 P,vec3 ray){
+  // The surface's direction, from the neighbours on its own side of an edge.
+  float d=texture2D(depth,uv0).r;vec2 e=texel;
+  float l=texture2D(depth,uv0-vec2(e.x,0.)).r,r=texture2D(depth,uv0+vec2(e.x,0.)).r;
+  float b=texture2D(depth,uv0-vec2(0.,e.y)).r,t=texture2D(depth,uv0+vec2(0.,e.y)).r;
+  vec3 dx=abs(l-d)<abs(r-d)?P-worldAt(uv0-vec2(e.x,0.),l):worldAt(uv0+vec2(e.x,0.),r)-P;
+  vec3 dy=abs(b-d)<abs(t-d)?P-worldAt(uv0-vec2(0.,e.y),b):worldAt(uv0+vec2(0.,e.y),t)-P;
+  vec3 N=normalize(cross(dx,dy));
+  if(dot(N,ray)>0.)N=-N;
+  // Whatever is brighter than the night allows shines by itself.
+  vec3 own=c/max(nightLight,vec3(.003));
+  float bright=max(max(own.r,own.g),own.b);
+  return own*smoothstep(7.,2.5,bright)/max(1.,bright*1.55)*lampsAt(P,N);
+}
 void main(){
   vec4 base=texture2D(colour,uv0);
   float d=texture2D(depth,uv0).r;
-  vec3 c=base.rgb,P=worldAt(uv0,min(d,.999999)),ray=P-eye;
+  // A single broken pixel must not spread through the glow.
+  vec3 c=base.r+base.g+base.b<1e4?max(base.rgb,vec3(0.)):vec3(0.),P=worldAt(uv0,min(d,.999999)),ray=P-eye;
   float dist=length(ray);ray/=dist;
   vec2 s=texture2D(shade,uv0).rg;
   if(d<1.){
+    if((lampCount>0||beamFrom.w>0.)&&dist<140.&&base.a<1.9)c+=lampLight(c,P,ray)*clamp(2.-base.a,0.,1.);
     c*=mix(shadeTint,vec3(1.),s.r);
     #if STEPS>0
     // Roads and pavements lie between 0.5 and 1 m above the model's zero.
@@ -148,11 +169,12 @@ void main(){
           float h=hash(id+3.),age=fract(time*1.4+h),r=length(f-(vec2(hash(id),hash(id+9.))-.5)*.5);
           ripple+=normalize(f+1e-4)*sin((r-age*.45)*46.)*exp(-abs(r-age*.45)*26.)*(1.-age)*.09*rain*(.25+pool);
         }
-        vec2 rough=(vec2(hash(gl_FragCoord.xy),hash(gl_FragCoord.yx+31.))-.5)*mix(.11,.006,pool);
+        // Damp paving blurs what it mirrors; standing water does not.
+        vec2 rough=(vec2(noise(P.xz*37.),noise(P.xz*37.+50.))-.5)*mix(.045,.002,pool);
         vec3 N=normalize(vec3(ripple.x+rough.x*.35,1.,ripple.y+rough.y));
         vec3 R=reflect(ray,N);R.y=abs(R.y)+.002;
         float fresnel=.03+.97*pow(1.-clamp(-ray.y,0.,1.),5.);
-        vec4 m=mirror(P+vec3(0.,.02,0.),R,dist);
+        vec4 m=mirror(P+vec3(0.,.02,0.),R,dist,3.6*(1.-pool));
         vec3 seen=mix(skyAt(R)*mix(.55,1.,smoothstep(.0,.35,R.y)),m.rgb,m.a);
         float k=near*clamp(mix(damp*fresnel*1.5,.06+fresnel*1.1,pool),0.,.92);
         c=mix(c*mix(1.,.55,pool),seen,k);
@@ -170,13 +192,16 @@ void main(){
   vec3 air=hazeColour+sunColour*glow*s.g;
   c=mix(c,air,clamp(fog,0.,1.));
   // Sunlit dust close to the eye makes the shafts between trees visible.
-  c+=sunColour*(.018+.10*pow(max(0.,toSun),6.))*(s.g)*(1.-exp(-min(len,130.)*.012))*hazeAmount*140.;
+  c+=sunColour*(.006+.11*pow(max(0.,toSun),6.))*s.g*(1.-exp(-min(len,130.)*.012))*hazeAmount*140.;
   gl_FragColor=vec4(c,1.);
 }`
 
 // Glow: a chain of halved pictures, then blurred back up.
 const downCode=`uniform sampler2D source;uniform vec2 texel;uniform float first;varying vec2 uv0;
-vec3 s(vec2 o){vec3 c=texture2D(source,uv0+o*texel).rgb;return first>.5?min(c,vec3(24.))/(1.+max(max(c.r,c.g),c.b)*.12):c;}
+vec3 s(vec2 o){vec3 c=texture2D(source,uv0+o*texel).rgb;
+  // Only what is brighter than a sunlit wall glows, and very bright lamps less than in proportion.
+  if(first>.5){float l=max(max(c.r,c.g),c.b);c=min(c,vec3(24.))/(1.+l*.10)*(.06+.94*smoothstep(.75,1.9,l));}
+  return c;}
 void main(){
   vec3 c=s(vec2(0.))*.125;
   c+=(s(vec2(-2.,2.))+s(vec2(2.,2.))+s(vec2(-2.,-2.))+s(vec2(2.,-2.)))*.03125;
@@ -214,7 +239,7 @@ void main(){
   c=film(c*.82);
   // Grade: teal in the shadows, amber in the lights, a little more colour.
   l=dot(c,vec3(.2126,.7152,.0722));
-  c+=mix(vec3(-.010,.004,.016),vec3(.022,.006,-.018),smoothstep(.08,.75,l))*(1.-.4*night);
+  c+=mix(vec3(-.008,.001,.016),vec3(.018,.003,-.010),smoothstep(.08,.75,l))*(1.-.4*night);
   c=mix(vec3(l),c,1.12);
   c=mix(c,c*c*(3.-2.*c),.18);
   c=pow(clamp(c,0.,1.),vec3(1./2.2));
@@ -246,7 +271,8 @@ export function film(r,sun){
   function build(q,w,h){
     free()
     const L=LEVELS[q]
-    hdr=target(w,h,{depthBuffer:true,samples:L.samples})
+    // Smaller copies of the picture serve the blurred reflections.
+    hdr=target(w,h,{depthBuffer:true,samples:L.samples,...(L.steps?{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}:{})})
     hdr.depthTexture=new T.DepthTexture(w,h,T.UnsignedIntType)
     air=target(w,h)
     if(L.shade)for(let i=0;i<2;i++)half.push(target(w>>1,h>>1,{type:T.UnsignedByteType}))
@@ -256,7 +282,8 @@ export function film(r,sun){
       shadePass=pass(shadeCode,{...world(),sunMap:null,sunMatrix:M(),focal:1,time:0,shafts:0})
       softPass=pass(softenCode,{...world(),source:null,step1:W()})
       airPass=pass(airCode,{...world(),colour:null,shade:null,hazeColour:V(),sunColour:V(),sunDirection:V(),horizon:V(),zenith:V(),shadeTint:V(),
-        hazeAmount:0,hazeHeight:60,wet:0,time:0,rain:0,gloss:0},{defines:{STEPS:L.steps}})
+        hazeAmount:0,hazeHeight:60,wet:0,time:0,rain:0,gloss:0,nightLight:V()},{defines:{STEPS:L.steps}})
+      Object.assign(airPass.uniforms,lampLook)
     }
     level=q;size=[w,h]
   }
@@ -297,6 +324,7 @@ export function film(r,sun){
       for(const k of ['hazeColour','sunColour','horizon','zenith','shadeTint'])u[k].value.setFromColor(look[k])
       u.sunDirection.value.copy(sun.position).sub(sun.target.position).normalize()
       for(const k of ['hazeAmount','hazeHeight','wet','rain','gloss'])u[k].value=look[k]
+      u.nightLight.value.setFromColor(look.nightLight)
       run(airPass,air)
       let from=air
       for(const [i,to] of chain.entries()){
