@@ -115,7 +115,7 @@ export function crowd(scene,shadows){
     const ux=(line.pts[j*2+2]-ax)/(len||1),uz=(line.pts[j*2+3]-az)/(len||1)
     const at=line.s[j]+max(0,min(len,(tx-ax)*ux+(tz-az)*uz+(random()-.5)*20))
     const [px,pz,yaw]=pointAt(line,at,side)
-    if(hypot(px-x,pz-z)>REACH)return null
+    if(hypot(px-x,pz-z)>REACH||hypot(px-x,pz-z)<3)return null
     if(walls){
       const [cx,cz]=collide(walls,px,pz,0,0,.35)
       if(hypot(cx-px,cz-pz)>.02)return null
@@ -131,7 +131,7 @@ export function crowd(scene,shadows){
       const kind=p.kind,dir=random()<.5?1:-1
       const pace=kind.walk.stride/kind.walk.seconds*(.86+random()*.26)
       Object.assign(p,place,{dir,pace,go:pace,heading:0,phase:random(),scale:.95+random()*.09,
-        look:outfit(random,kind.id),stuck:0,y:undefined,rest:0,until:clock+8+random()*50,idle:kind.idle,mate:null})
+        look:outfit(random,kind.id),stuck:0,y:undefined,rest:0,until:clock+8+random()*50,idle:kind.idle,mate:null,dodge:0})
       p.yaw=p.heading=dir>0?place.yaw:place.yaw+Math.PI
       return true
     }
@@ -142,7 +142,7 @@ export function crowd(scene,shadows){
     const a=random()*Math.PI*2,x=p.x+Math.sin(a)*.95,z=p.z-Math.cos(a)*.95
     if(walls){const [cx,cz]=collide(walls,x,z,0,0,.35);if(hypot(cx-x,cz-z)>.02)return}
     Object.assign(other,{line:p.line,at:p.at,side:p.side,dir:-p.dir,x,z,y:p.y,stuck:0,phase:random(),scale:.95+random()*.09,
-      look:outfit(random,other.kind.id),pace:p.pace,ready:true,mate:p})
+      look:outfit(random,other.kind.id),pace:p.pace,ready:true,mate:p,dodge:0})
     p.mate=other;p.go=other.go=0;p.rest=other.rest=1
     p.heading=p.yaw=a;other.heading=other.yaw=a+Math.PI
     p.idle=p.kind.clips.talk||p.idle;other.idle=other.kind.clips.listen||other.idle
@@ -183,6 +183,7 @@ export function crowd(scene,shadows){
           if(other&&!other.ready&&i%7===2)chat(p,other,walls)
         }
         // Stop for a while now and then, and walk on afterwards.
+        if(clock>p.until&&p.go>0&&hypot(p.x-player.x,p.z-player.z)<4.5)p.until=clock+3
         if(clock>p.until){
           const stop=p.go>0
           p.go=stop?0:p.pace;p.until=clock+(stop?6+random()*22:20+random()*70);p.idle=p.kind.idle
@@ -193,9 +194,13 @@ export function crowd(scene,shadows){
         if(speed>.03){
           let at=p.at+speed*dt*p.dir
           if(at<0||at>p.line.length){p.dir=-p.dir;at=max(0,min(p.line.length,at))}
-          let [x,z,yaw]=pointAt(p.line,at,p.side)
-          // Make room for the player: step sideways out of the way.
-          const ox=x-player.x,oz=z-player.z,gap=hypot(ox,oz),room=player.r+.55
+          let [x,z,yaw]=pointAt(p.line,at,p.side+p.dodge)
+          // Walk round the player: drift to one side from a few steps away.
+          const u=Math.cos(yaw),v=Math.sin(yaw),ox=x-player.x,oz=z-player.z
+          const clear=player.r+.75,aside=(ox*u+oz*v)*p.line.out-p.dodge,along=abs(ox*v-oz*u)
+          const lean=player.r>0&&along<4.5+player.r&&abs(aside)<clear?(aside<0?-clear:clear)-aside:0
+          p.dodge+=max(-dt*.9,min(dt*.9,lean-p.dodge))
+          const gap=hypot(ox,oz),room=player.r+.45
           if(gap<room&&gap>.01){x+=ox/gap*(room-gap);z+=oz/gap*(room-gap)}
           for(const [u,v,r] of posts){
             const ex=x-u,ez=z-v,d=hypot(ex,ez)
