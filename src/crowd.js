@@ -16,7 +16,7 @@ export function pavements(d){
   const lines=[],grid=new Map(),ways=[]
   for(const [k,w,a] of d.roads){
     // On the avenue the planters stand between the kerb and the footway.
-    if(k)ways.push([a,w/2+(isAvenue(k,w,a)?3.1:w<8?1.05:1.5),w>=11?.16:w>=8?.11:.05,false])
+    if(k)ways.push([a,w/2+(isAvenue(k,w,a)?3.5:w<8?1.05:1.5),w>=11?.16:w>=8?.11:.05,false])
     else ways.push([a,w/4,.04,true])
   }
   for(const [,w,a] of d.lanes||[])ways.push([a,w/4,.025,true])
@@ -198,7 +198,12 @@ export function crowd(scene,shadows){
           // Walk round the player: drift to one side from a few steps away.
           const u=Math.cos(yaw),v=Math.sin(yaw),ox=x-player.x,oz=z-player.z
           const clear=player.r+.75,aside=(ox*u+oz*v)*p.line.out-p.dodge,along=abs(ox*v-oz*u)
-          const lean=player.r>0&&along<4.5+player.r&&abs(aside)<clear?(aside<0?-clear:clear)-aside:0
+          let lean=0
+          if(player.r>0&&along<4.5+player.r&&abs(aside)<clear){
+            lean=(aside<0?-clear:clear)-aside
+            // Not into the planters or off the kerb.
+            if(!p.line.shared&&p.side+lean<-.6)lean=clear-aside
+          }
           p.dodge+=max(-dt*.9,min(dt*.9,lean-p.dodge))
           const gap=hypot(ox,oz),room=player.r+.45
           if(gap<room&&gap>.01){x+=ox/gap*(room-gap);z+=oz/gap*(room-gap)}
@@ -221,8 +226,8 @@ export function crowd(scene,shadows){
           const y=floorAt(floors,p.x,p.z,2.2,p.y??.65)
           p.y=p.y===undefined?y:p.y+(y-p.y)*min(1,dt*10)
         }
-        // Nobody fills the frame: skip a body the camera is inside.
-        if(hypot(p.x-eye.x,p.z-eye.z)<.8&&abs(p.y+1-eye.y)<1.4)continue
+        // Nobody fills the frame: skip a body right in front of the camera.
+        if(hypot(p.x-eye.x,p.z-eye.z)<1.5&&abs(p.y+1-eye.y)<1.4)continue
         const breath=(clock/p.idle.seconds+i*.37)
         cast.add(p.kind.index,p.x,p.y??.65,p.z,p.yaw,p.scale,p.look,rowAt(p.kind.walk,p.phase),rowAt(p.idle,breath),p.rest)
       }
