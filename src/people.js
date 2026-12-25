@@ -199,8 +199,11 @@ float drape(vec3 p){
   if(skin){
     // A soft red band where the light turns away from the skin.
     #if NUM_DIR_LIGHTS>0
-      float turn=dot(normal,directionalLights[0].direction);
-      reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(.10,.018,.006)*directionalLights[0].color*smoothstep(-.35,.05,turn)*(1.-smoothstep(.05,.5,turn))*vShade;
+      float turn=dot(normal,directionalLights[0].direction),sunny=1.;
+      #if defined(USE_SHADOWMAP)&&NUM_DIR_LIGHT_SHADOWS>0
+        sunny=getShadow(directionalShadowMap[0],directionalLightShadows[0].shadowMapSize,directionalLightShadows[0].shadowIntensity,directionalLightShadows[0].shadowBias,directionalLightShadows[0].shadowRadius,vDirectionalShadowCoord[0]);
+      #endif
+      reflectedLight.directDiffuse+=sunny*diffuseColor.rgb*vec3(.10,.018,.006)*directionalLights[0].color*smoothstep(-.35,.05,turn)*(1.-smoothstep(.05,.5,turn))*vShade;
     #endif
   }`)
       .replace('#include <opaque_fragment>',`
