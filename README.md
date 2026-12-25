@@ -53,7 +53,8 @@ V1.2 在 1,786 段基准路网外另存了 2,598 段估绘线，约 64.24 公里
 - 选「城南」中的「万腾灯博」看商场正门，选「利和中心」看北侧塔楼。地图上输入旧名「利和灯博中心」也可找到万腾灯博。这个名称按项目要求显示，未核实正式更名时间。
 - 在网址末尾加 `?place=全镇街景&stop=wanteng&light=night` 直达万腾灯博夜景。把 `wanteng` 换成 `lihe` 看利和中心，换成 `shops` 看中兴大道橱窗。省略 `light=night` 时显示日景。全部视角见 [street-view.js](src/street-view.js)。
 - 在三维图点视角栏的「漫步」，从当前视角附近的人行道下到街上。WASD 或方向键走动，按住 Shift 奔跑，Q / E 或拖动画面转头，滚轮调视野，V 切换第一人称和第三人称，Esc 或「返回地图」回到地图。手机上用左下角摇杆，推到底即奔跑。楼房、围墙和花坛会挡住去路，路缘和台阶可以直接走上去。顶部显示附近的路名。电脑上左下角的小地图显示所在位置，点小地图可直接移过去。网址加 `?walk=1` 可直接进入，例如 `?place=星光联盟&walk=1`。
-- 街上有行人沿人行道走动，车流会跟车，遇到站在车道上的人或你的车会停下。
+- 街上有行人沿人行道和小巷走动，有的停下来看手机或聊天。车流会跟车，遇到站在车道上的人或你的车会停下。
+- 走近楼房能看到凹进去的窗、室内、窗帘、防盗网和空调外机，路面有裂缝、修补和井盖。雨天路面积水会映出街景，夜里路灯和车灯照亮周围的人、车和地面。人物、树木和车辆在 Blender 中制作，来源见 [SOURCES.md](SOURCES.md#街头人物树木和车辆)。
 - 2025 和 2026 年的路口有红绿灯，横竖两个方向轮流放行（44 秒一个周期），车流遇红灯停在停车线前。位置见 [data/signals.json](data/signals.json)：1 处来自 OpenStreetMap 的 `highway=traffic_signals` 标注，其余 13 处是 OSM 未标注信号灯的主干道路口，按常理补上，数据中标为 `estimated`。
 - 按 F 或点「开车」上车：W 油门，S 刹车和倒车，A / D 转向，空格手刹，V 切换车后视角和驾驶座视角，车速低于约 10 km/h 时再按 F 下车。车在路外会限速，撞到墙或其他车会停下。网址加 `?drive=1` 直接开车。
 - 按 Y 或点「年份穿越」，人或车留在原地，场景每 7 秒换到下一个年份（2000 到 2026）。穿越期间仍可继续走或开。
@@ -93,8 +94,9 @@ npm start
 - `npm run release` 之后运行 `npm run smoke`，会用本机 Chrome 以软件渲染打开在线版和离线版，检查三维场景、地标搜索和历年卫星图能否加载，截图写到 work 目录。CI 每次也会运行。
 - `npm test` 检查每档影像、地标、路网、住宅、商业和几何坐标，并验证年序回到 2026 后的网格规模。
 - `src/history.js` 装配分年图层，`data/history` 存放时间索引、影像和波段来源。一般构建可直接使用预处理结果。重做遥感分类需按[数据说明](SOURCES.md#分期与图源)准备工作目录后运行 `python3 src/epochs.py`。
-- `npm run web` 只刷新浏览版：dist/index.html 是内嵌全部图片的离线单页；dist/online.html 是在线版，场景数据（scene.bin）、备用图和七期卫星图放在 dist/media：网页约 1.6 MB，场景数据约 1.5 MB 可被浏览器缓存，图片用到时才下载（离线版约 7.5 MB）。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
+- `npm run web` 只刷新浏览版：dist/index.html 是内嵌全部图片的离线单页；dist/online.html 是在线版，场景数据（scene.bin）、备用图、七期卫星图和街头模型放在 dist/media：网页约 1.7 MB，场景数据约 1.5 MB 可被浏览器缓存，图片用到时才下载，人物、树木和车辆（约 4 MB）在第一次漫步、开车或看街景时下载（离线版约 13 MB）。完整构建还会生成 GLB 并运行 glTF Validator，将报告写到 work/validation.json。
 - 如需同步生成 Blender 工程，先运行 `npm run build` 生成 GLB，使用独立 Python 3.11 环境安装 `bpy==4.5.17`，再运行 `python src/blender.py`。Blender 工程和预览图是独立文件，修改网页后需按需重新导出。
+- 街上的画面分几个文件：`src/people.js`、`src/plants.js`、`src/cars.js` 画人物、树木和车辆，`src/facade.js`、`src/pavement.js` 画近看的墙面和路面，`src/lamps.js`、`src/shadows.js` 管夜灯和移动的影子，`src/film.js` 做最后的成片效果（环境阴影、雾气、积水倒影、泛光、明暗适应和调色）。人物、树木和车辆的模型由 `src/people/build.py`、`src/plants/build.py`、`src/cars/build.py` 生成，需要 `bpy`、numpy 和 Pillow，用法写在各文件开头。日常构建直接用 `data` 里的成品，无需重做。
 - `data/places.json` 存放补充地名、来源与定位范围。`src/centres.js` 定义时代广场、银泉广场和华丰汇。`src/homes.js` 生成新增住宅，`src/traffic.js`、`src/streets.js` 和 `src/glazing.js` 分别控制车流、路面设施和玻璃与招牌。
 - `src/places.js` 定义其余地标体块、屋顶和灯带，`src/model.js` 生成普通建筑和分层网格，`src/viewer.js` 控制镜头、日夜、漫游与交互，`src/catalog.js` 汇总可搜索的地标、地点和道路并处理分年显示与旧名，`src/sky.js`、`src/train.js` 分别绘制天空和城际列车，`src/comparisons.js` 存放「看变化」的对比点，`src/template.html` 管理交互布局。
 - `data/model.json` 是可直接构建的米制场景数据。经纬度换算为 X = (经度 − 113.185) × 102800，Z = (22.620 − 纬度) × 110750。经纬度版图层及估高另存于 data。

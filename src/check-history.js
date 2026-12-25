@@ -2,7 +2,8 @@
 // browser, including when switching back to a previously loaded year.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {readFileSync} from 'node:fs'
+import {readFileSync,existsSync} from 'node:fs'
+import {gunzipSync} from 'node:zlib'
 import {makeModel} from './model.js'
 import {townAt,years,firstYear} from './history.js'
 import {crown} from './diamond.js'
@@ -15,10 +16,10 @@ import {homeYears} from './homes.js'
 import {districtHomes,workshops,replacements} from './districts.js'
 import {buildPlaces,isPresent,displayName,contains,STREET_VIEW} from './catalog.js'
 import {wallIndex,wallBuilder,floorAt,collide,clearance,nearestRoad,RADIUS} from './walk.js'
-import {personGeometry,stepPhase} from './person.js'
+import {rowAt,cycles,outfit} from './people.js'
 import {makeLanes,simulateLanes} from './traffic.js'
 import {car} from './drive.js'
-import {pavements} from './crowd.js'
+import {pavements,onFootway} from './crowd.js'
 import {QUALITY,chooseQuality} from './quality.js'
 const read=path=>JSON.parse(readFileSync(path,'utf8'))
 const raw=read('data/model.json'),timeline=read('data/history/timeline.json')
@@ -131,28 +132,62 @@ test('街头漫步：墙体碰撞与道路定位',()=>{
   assert(build.cells.size>10000,String(build.cells.size))
   const ground=floorAt(build.floors,rx,rz)
   assert(ground>.4&&ground<1,String(ground))
-  // Pavements for the crowd run beside the wider roads, mostly clear of walls.
-  const {lines}=pavements(town)
-  let clear=0,tried=0
-  for(const line of lines.slice(0,200)){
-    const [px,pz]=[line.pts[0],line.pts[1]],[cx,cz]=collide(build.cells,px,pz,0,0,.35)
+  // Pavements for the crowd run beside the roads, mostly clear of walls, and
+  // the lanes without kerbs have people as well.
+  const {lines}=pavements(town),kerbed=lines.filter(l=>!l.shared)
+  let clear=0,tried=0,foot=0
+  for(const line of kerbed.slice(0,200)){
+    const [px,pz,qx,qz]=line.pts,[cx,cz]=collide(build.cells,px,pz,0,0,.35)
     tried++;if(Math.hypot(cx-px,cz-pz)<.02)clear++
+    if(onFootway(town,(px+qx)/2,(pz+qz)/2,Math.atan2(qx-px,pz-qz),line.out))foot++
   }
-  assert(lines.length>300&&clear>tried*.6,lines.length+' '+clear+'/'+tried)
+  assert(kerbed.length>300&&clear>tried*.6,kerbed.length+' '+clear+'/'+tried)
+  assert(foot>tried*.6,'off the carriageway '+foot+'/'+tried)
+  assert(lines.length-kerbed.length>1000&&lines.every(l=>l.busy>0&&l.length>=20))
 })
 
-test('街头人物、车流与驾驶',()=>{
-  // People are about 1.74 m tall, stand on y = 0 and hang every vertex from a joint.
-  for(let style=0;style<4;style++){
-    const g=personGeometry(style)
-    g.computeBoundingBox()
-    const box=g.boundingBox
-    assert(box.min.y>-.01&&box.min.y<.02&&box.max.y>1.7&&box.max.y<1.8,style+' '+box.min.y+' '+box.max.y)
-    const joints=new Set(g.attributes.joint.array)
-    for(let j=0;j<=8;j++)assert(joints.has(j),'joint '+j)
+// Models built in Blender. Each file is a JSON header followed by the arrays.
+function unpack(path){
+  const raw=readFileSync(path),bytes=raw[0]===31&&raw[1]===139?gunzipSync(raw):raw,size=bytes.readUInt32LE(0)
+  return [JSON.parse(bytes.subarray(4,4+size)),bytes.length-4-size]
+}
+test('街头的人物、树木和车辆模型',()=>{
+  const [cast,room]=unpack('data/people/people.bin'),clips=new Map(cast.clips.map(c=>[c.id,c]))
+  assert.equal(cast.people.length,10)
+  for(const p of cast.people){
+    // An ordinary height, a walk, a way to stand and a texture. Bodies are
+    // stored around the hips.
+    const tall=p.hi[1]-p.lo[1]
+    assert(tall>1.45&&tall<1.95&&p.lo[1]<-.6&&p.lo[1]>-1.05,p.id+' '+p.lo[1]+' '+tall)
+    assert(clips.get(p.walk).stride>1&&clips.has(p.idle)&&existsSync('data/people/'+p.atlas),p.id)
+    assert.equal(p.joints.length,cast.names.length,p.id)
+    for(const id of Object.keys(p.lift))assert.equal(p.lift[id].length,clips.get(id).frames,p.id+' '+id)
+    for(const l of p.lods)assert(l.count<65536&&l.verts+l.count*24<=room&&l.index+l.tris*6<=room,p.id)
   }
-  // A full stride (two steps) covers about 1.45 m at walking pace.
-  assert(Math.abs(stepPhase(0,1.45,1)-2*Math.PI)<1e-9)
+  assert(cast.people.some(p=>p.id==='hero'&&p.run==='run'))
+  // One cycle of a walk covers its stride, so feet do not slide.
+  const step={row:40,frames:32,lead:0,stride:1.4}
+  assert(Math.abs(cycles(step,1.4,1,1)-1)<1e-9&&rowAt(step,0)===40&&rowAt(step,2.5)===56)
+  let k=0;const look=outfit(()=>(k=(k+.37)%1),'uncle')
+  assert([look.top,look.bottom,look.hair].every(c=>c.length===3&&c.every(v=>v>=0&&v<=1)))
+
+  const [plants]=unpack('data/plants/plants.bin')
+  assert(existsSync('data/plants/plants.webp')&&plants.kinds.length===7)
+  // Plants are about one unit tall, so that each can be scaled to its height.
+  // Shrubs reach a little into the soil.
+  for(const p of plants.kinds)assert(p.lo[1]>-.6&&p.hi[1]>.45&&p.hi[1]<1.2&&p.lods.length===2,p.id+' '+p.lo[1]+' '+p.hi[1])
+
+  const [cars]=unpack('data/cars/cars.bin')
+  assert(existsSync('data/cars/cars.webp')&&existsSync('data/cars/cars-mask.webp'))
+  assert.deepEqual(cars.kinds.map(c=>c.id),['sedan','suv','van','truck'])
+  for(const c of cars.kinds){
+    const long=c.hi[0]-c.lo[0],tall=c.hi[1]-c.lo[1],[front,rear]=c.wheels
+    assert(long>4.3&&long<6.6&&tall>1.35&&tall<2.9&&Math.abs(c.lo[1])<.03,c.id+' '+long+' '+tall)
+    assert(front>0&&rear<0&&front<c.hi[0]&&rear>c.lo[0]&&c.plates.length===2,c.id)
+  }
+})
+
+test('车流与驾驶',()=>{
   // Cars stop for someone standing in their lane, then drive on.
   const town=townAt(raw,2026),lanes=makeLanes(town)
   const lane=lanes.find(l=>l.cars.length>2&&l.length>300),first=lane.cars[0]

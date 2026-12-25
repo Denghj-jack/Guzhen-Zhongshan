@@ -820,3 +820,15 @@ NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT, INCIDENTAL, 
 5.3. "Data Recipient" means any person who receives Data directly or indirectly from a Data Provider and agrees to the terms of this agreement.
 
 5.4. "Results" means any outcome obtained by computational analysis of Data, including for example machine learning models and models' insights.
+
+
+Street people – MakeHuman assets and CMU motion capture
+
+Bodies, clothes, hair and skins of the street people are derived from assets of
+the MakeHuman project (https://github.com/makehumancommunity/mpfb2), released
+under Creative Commons CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Their movements are cut from the Carnegie Mellon University motion capture
+database. The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.

@@ -83,7 +83,16 @@ try{
   await page.waitForFunction(()=>document.body.classList.contains('onWalk'),null,{timeout:30000}).catch(()=>{})
   if(!await walking()||!await page.locator('#walkExit').isVisible())throw Error('?walk=1 did not start walking')
   if(!(await page.locator('#walkPlace').innerText()).trim())throw Error('Walk mode shows no place name')
+  // The online page fetches the people, trees and cars now.
   await page.keyboard.down('w');await page.waitForTimeout(1500);await page.keyboard.up('w')
+  if(await page.evaluate(()=>Boolean(performance.getEntriesByType('resource').some(e=>e.name.includes('/media/scene.bin'))))){
+    const fetched=await page.evaluate(()=>performance.getEntriesByType('resource').map(e=>e.name))
+    for(const name of ['people.bin','plants.bin','cars.bin'])if(!fetched.some(url=>url.endsWith('/media/street/'+name)))throw Error('Street models not loaded: '+name)
+  }
+  // Wait until the streets are ready, then keep a picture of them.
+  await page.waitForFunction(()=>!document.getElementById('walkPlace').textContent.includes('加载'),null,{timeout:90000})
+  await page.waitForTimeout(3000)
+  await page.screenshot({path:shot.replace(/\.png$/,'-street.png')})
   const before=await page.locator('#walkView').innerText()
   await page.keyboard.press('v')
   if(await page.locator('#walkView').innerText()===before)throw Error('V did not switch the walking view')
