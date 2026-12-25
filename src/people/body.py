@@ -1,8 +1,10 @@
 """MakeHuman body, clothes and rig as numpy arrays (metres, Y up, facing +Z)."""
 import json, os, struct
 import numpy as np
-H='/home/user/ext/HumanGenWeb/data/'
-M='/home/user/ext/mpfb2/src/mpfb/data/'
+# Folder with the source material, see build.py.
+SOURCES=os.environ.get('PEOPLE_SOURCES','work/sources')+'/'
+H=SOURCES+'HumanGenWeb/data/'
+M=SOURCES+'mpfb2/src/mpfb/data/'
 info=json.load(open(H+'mesh.json'))
 raw=open(H+'mesh.bin','rb').read()
 o=0

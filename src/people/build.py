@@ -1,12 +1,23 @@
-"""Builds the street people: MakeHuman (CC0) bodies in clothes, reduced in
-Blender, one small atlas each, skinned to a 31-joint rig, with CMU motion
-capture loops. Writes data/people/people.bin.gz, people.json and atlases."""
+"""Builds the street people: MakeHuman bodies in clothes (CC0), reduced in
+Blender, one small atlas each, skinned to a 31-joint rig, and walked by loops
+cut from CMU motion capture. Takes about ten minutes with three jobs at once.
+
+  python3 src/people/build.py WORK_DIR                     bodies and motion
+  python3 src/people/build.py WORK_DIR hero,girl           only these people
+  python3 src/people/build.py WORK_DIR export data/people  files for the site
+
+Needs bpy, numpy and Pillow, and a folder named by PEOPLE_SOURCES
+(work/sources unless set) with
+  HumanGenWeb/  https://github.com/NastyFFM/HumanGenWeb
+  mpfb2/        https://github.com/makehumancommunity/mpfb2
+  bvh/          the files named in CLIPS, such as data/002/02_01.bvh, from
+                https://github.com/una-dinosauria/cmu-mocap"""
 import sys,os,json,gzip,math
 import numpy as np, bpy, bmesh
 from PIL import Image
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-import mh, mocap as mc
+import body as mh, motion as mc
 OUT=sys.argv[1] if __name__=='__main__' and len(sys.argv)>1 else 'out'
 ONLY=sys.argv[2].split(',') if __name__=='__main__' and len(sys.argv)>2 else None
 os.makedirs(OUT,exist_ok=True)
@@ -393,7 +404,6 @@ def grey(ch):
             src[t]=np.roll(src,(dy,dx),(0,1))[t];ok|=t
     s[:-16,:,3]=np.where(m|(ok&free),1,s[...,3])[:-16]
 # ---- motion -----------------------------------------------------------------
-W_='/home/user/work/'
 CLIPS=[ # id, file, first frame, loop length (120 fps), frames kept, blend, travelling
  ('walk','02_01',104,134,32,.15,True),
  ('stroll','35_01',124,136,32,.15,True),
@@ -430,7 +440,7 @@ def motions(ref):
     rg=ref;out=[]
     leg=np.linalg.norm(rg['head'][rg['names'].index('LeftLeg')]-rg['head'][rg['names'].index('LeftUpLeg')])+np.linalg.norm(rg['head'][rg['names'].index('LeftFoot')]-rg['head'][rg['names'].index('LeftLeg')])
     for id,f,s,L,n,bl,tr in CLIPS:
-        b=mc.bvh(W_+f+'.bvh');i=b['names'].index
+        b=mc.bvh(mh.SOURCES+'bvh/'+f+'.bvh');i=b['names'].index
         bl_=np.linalg.norm(b['off'][i('LeftLeg')])+np.linalg.norm(b['off'][i('LeftFoot')])
         R,hip,dist=mc.cut(b,s,L,n,bl,tr)
         G=mc.retarget(b,R,rg);k=leg/bl_;e=0

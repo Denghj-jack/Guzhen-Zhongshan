@@ -25,9 +25,11 @@ with ZipFile(payload, "w", ZIP_DEFLATED, compresslevel=9) as bundle:
         # A fixed timestamp prevents needless changes to the checked-in data ZIP.
         bundle.writestr(ZipInfo(name), contents, compress_type=ZIP_DEFLATED, compresslevel=9)
 
-# The online page loads backup renders and satellite images from media/.
+# The online page loads backup renders, satellite images and the models of
+# people, trees and cars from media/.
 html = (root / "dist/online.html").read_text(encoding="utf-8")
-media = sorted((root / "dist/media").iterdir())
+folder = root / "dist/media"
+media = sorted(p for p in folder.rglob("*") if p.is_file())
 marker = "<!--RELEASE_DATA-->"
 if html.count(marker) != 1:
     raise ValueError("Missing release download slot in index.html")
@@ -60,14 +62,15 @@ docs.mkdir(exist_ok=True)
 (docs / ".nojekyll").touch()
 (docs / "index.html").write_bytes(page)
 (docs / "guzhen-data.zip").write_bytes(payload.getvalue())
-(docs / "media").mkdir(exist_ok=True)
 for path in media:
-    (docs / "media" / path.name).write_bytes(path.read_bytes())
+    copy = docs / "media" / path.relative_to(folder)
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(path.read_bytes())
 # 社交平台分享卡片用的预览图（1200×630，约 180 KB），对应 template.html 里的 og:image。
 (docs / "preview.jpg").write_bytes((root / "data" / "备用视图" / "share.jpg").read_bytes())
 with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=9) as site:
     site.writestr("index.html", page)
     site.writestr("guzhen-data.zip", payload.getvalue(), compress_type=ZIP_STORED)
     for path in media:
-        site.writestr(f"media/{path.name}", path.read_bytes(), compress_type=ZIP_STORED)
+        site.writestr(f"media/{path.relative_to(folder).as_posix()}", path.read_bytes(), compress_type=ZIP_STORED)
 print(output, output.stat().st_size, "bytes")

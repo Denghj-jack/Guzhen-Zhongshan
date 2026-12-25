@@ -82,6 +82,15 @@ Landsat imagery courtesy of the U.S. Geological Survey，访问途径为 [Micros
 
 利和中心南侧的商场在本模型中显示为**万腾灯博**。旧名「利和灯博中心」仍可搜索，历史资料保留原文。此名称为项目指定用名，未核实正式更名日期。北侧利和中心主塔、住宅和酒店沿用各自名称。商场入口、格栅、雨棚和灯饰展窗为模型设计。
 
+## 街头人物、树木和车辆
+
+漫步、开车和全镇街景里的人物、树木和车辆由脚本在 Blender 中生成，成品放在 `data/people`、`data/plants` 和 `data/cars`。
+
+- **人物**。十个人的身体、衣服、头发和皮肤贴图取自 [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) 的 CC0 素材，经 [HumanGenWeb](https://github.com/NastyFFM/HumanGenWeb) 整理的数据读取，再拼合衣服、减面，每人烘焙一张贴图。走路、奔跑、站立、聊天和看手机的动作剪自[卡内基梅隆大学动作捕捉库](http://mocap.cs.cmu.edu/)，BVH 文件取自 [cmu-mocap](https://github.com/una-dinosauria/cmu-mocap)。人物均为虚构，衣服颜色随机搭配。做法见 [src/people/build.py](src/people/build.py)。
+- **树木**。榕树、紫荆、杧果、大王椰、灌木和绿篱按华南常见行道树的样子生成，位置沿用已有的植树点和绿化带。树种为示意，未逐棵核实。做法见 [src/plants/build.py](src/plants/build.py)。
+- **车辆**。轿车、SUV、面包车和小货车为通用外形，不对应任何品牌。做法见 [src/cars/build.py](src/cars/build.py)。
+- **近看的墙面和路面**。窗内房间、窗帘、防盗网、空调外机、瓷砖、雨水痕、沥青裂缝、井盖和铺砖由程序按规则画出，均为示意，不代表具体楼栋或路段的现状。
+
 ## V1.3 建筑覆盖范围
 
 2026 档的 17,518 个底图建筑轮廓中，17,214 个普通轮廓逐栋生成建筑近景，229 个轮廓由原先五个专门布置的小区替代，另有 36 个轮廓由富都花园和大信北面住宅替代，23 个轮廓沿用商业建筑专门模型，16 个地标独立建模。现有轮廓可能合并或拆分现实中的楼栋。覆盖数字按底图轮廓计，不代表现实建筑全部收录或实测。另补的住宅组团和影像估计大屋面不计入以上数字。
@@ -93,5 +102,7 @@ Landsat imagery courtesy of the U.S. Geological Survey，访问途径为 [Micros
 本项目随附的 OSM、Overture 衍生地理数据库按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。公开使用时请保留来源、许可和改动说明，并按许可提供相应的衍生数据库或变更文件。上表列出的 CC BY 4.0 原始资料保留各自署名与许可。标准地图和参考影像遵循各自发布方的使用说明。
 
 [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) 仅参与覆盖度、轮廓合并情况及位置偏差测试。最终模型未使用该数据集的轮廓或高度。[PKU-3D](https://github.com/sldyns/PKU-3D) 与 [OSM2World](https://osm2world.org/) 为校园交互和地图转三维方法的参考项目。
+
+动作捕捉数据的来源声明与人物素材许可也收在 [THIRDPARTY.txt](THIRDPARTY.txt)。
 
 网页使用 Three.js、earcut 和 fflate。构建过程使用 pngjs、esbuild 及 glTF Validator。依赖版本与原始许可文本见 [THIRDPARTY.txt](THIRDPARTY.txt)。

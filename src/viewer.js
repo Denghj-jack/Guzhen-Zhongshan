@@ -416,10 +416,16 @@ function setWeather(w){
   if(w==='rain')rain=rainField(scene,QUALITY[quality].rain)
   shade(dusk);syncStreetHud()
 }
+// Match the drawing to the window. A pixel of the street costs far more than
+// one of the map, so large and dense screens get a budget there.
+function fit(){
+  const Q=QUALITY[quality],room=wasLow?Math.sqrt(Q.pixels/(innerWidth*innerHeight)):Infinity
+  r.setPixelRatio(min(devicePixelRatio,Q.ratio,room));r.setSize(innerWidth,innerHeight,false)
+}
 function setQuality(q,auto=false){
   quality=q
   const Q=QUALITY[q]
-  r.setPixelRatio(min(devicePixelRatio,Q.ratio));r.setSize(innerWidth,innerHeight,false)
+  fit()
   sun.castShadow=Q.shadow>0
   if(Q.shadow&&sun.shadow.mapSize.x!==Q.shadow){sun.shadow.mapSize.setScalar(Q.shadow);sun.shadow.map?.dispose();sun.shadow.map=null}
   r.shadowMap.needsUpdate=true
@@ -1057,7 +1063,7 @@ if(preset)compare(preset,true)
 if(endpoint.has('pond'))nextPond(max(0,min(referencePoints.length-1,(parseInt(endpoint.get('pond'))||1)-1)))
 window.addEventListener('hashchange',openLocation)
 window.addEventListener('resize',()=>{
-  cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight,false)
+  cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();fit()
   if(avenue.active)avenue.resize()
   else if(walk.active)walk.resize()
   else if(viewId==='home'||viewId==='all')set(overview(viewId))
@@ -1070,7 +1076,7 @@ function loop(t){
   if(document.hidden||mobile&&t-lastDraw<30)return
   const dt=min(.1,(t-(lastTick||t))/1000);lastTick=t
   const low=avenue.active||walk.active
-  if(low!==wasLow){wasLow=low;shade(dusk)}
+  if(low!==wasLow){wasLow=low;fit();shade(dusk)}
   if(duskRun){
     const f=min(1,(t-duskRun.t0)/duskRun.ms),u=duskRun.from+(1-duskRun.from)*f
     if(f>=1){duskRun=null;shade(1)}
