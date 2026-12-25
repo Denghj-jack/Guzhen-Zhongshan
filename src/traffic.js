@@ -394,7 +394,7 @@ export function createTraffic(scene,d,mobile,junctions=[]){
   const plates=numberPlates(scene)
   let last=-Infinity,shown=false,clock=0
   const near=[]
-  traffic.nearby=near;traffic.player=null
+  traffic.nearby=near;traffic.player=null;traffic.casters=models.map(m=>m.a)
   return traffic
   function traffic(t,cam,focus,night,changed){
     const dt=min(.25,max(0,(t-(clock||t))*.001));clock=t

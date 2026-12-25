@@ -1,8 +1,9 @@
 // Pedestrians on the pavements around the walker or the driven car. They walk
 // along lines set back from the kerb of the wider roads, turn round at the
 // end of a street or before a wall, step aside for the player and come back
-// near the player once they fall too far behind.
-import {crowdMesh,outfit,stepPhase,runAmount} from './person.js'
+// near the player once they fall too far behind. Now and then they stop to
+// wait, read a phone or talk to each other.
+import {troupe,outfit,peopleReady,rowAt,cycles} from './people.js'
 import {collide,floorAt,nearestRoad} from './walk.js'
 const {hypot,min,max,floor,atan2,abs}=Math
 const CELL=64,REACH=115
@@ -22,7 +23,7 @@ export function pavements(d){
         if(i)s.push(s.at(-1)+hypot(pts.at(-2)-pts.at(-4),pts.at(-1)-pts.at(-3)))
       }
       if(s.at(-1)<20)continue
-      const line={pts,s,length:s.at(-1)}
+      const line={pts,s,length:s.at(-1),out:side}
       lines.push(line)
       // Index each segment in every cell it passes through, as [line, segment].
       for(let i=0;i+2<pts.length;i+=2){
@@ -41,73 +42,106 @@ export function pavements(d){
   return {lines,grid}
 }
 
-function pointAt(line,at){
+// The point `at` metres along a line, moved `side` metres away from the road.
+function pointAt(line,at,side=0){
   const {pts,s}=line
   let j=0
   while(j<s.length-2&&s[j+1]<at)j++
   const f=(at-s[j])/((s[j+1]-s[j])||1)
   const ax=pts[j*2],az=pts[j*2+1],bx=pts[j*2+2],bz=pts[j*2+3]
-  return [ax+(bx-ax)*f,az+(bz-az)*f,atan2(bx-ax,-(bz-az))]
+  const len=hypot(bx-ax,bz-az)||1,off=side*line.out/len
+  return [ax+(bx-ax)*f-(bz-az)*off,az+(bz-az)*f+(bx-ax)*off,atan2(bx-ax,-(bz-az))]
 }
 
-export function crowd(scene){
-  let mesh=null,people=[],paths=null,town=null,seed=91
+// `shadows` collects shadow casters (shadows.js).
+export function crowd(scene,shadows){
+  let cast=null,people=[],paths=null,town=null,seed=91,size=0,clock=0
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
-  function spawn(person,x,z,walls,far){
-    // Try a few nearby pavement lines; keep clear of walls.
+  // A spot on a pavement near (x, z), clear of walls and off the carriageway.
+  function spot(x,z,walls,far,side){
+    const a=random()*Math.PI*2,r=far?REACH*(.55+.4*random()):4+(REACH-4)*random()**1.3
+    const tx=x+Math.cos(a)*r,tz=z+Math.sin(a)*r
+    const list=paths.grid.get(floor(tx/CELL)+','+floor(tz/CELL))
+    if(!list)return null
+    const [line,j]=list[floor(random()*list.length)]
+    // A point on the segment near the target spot.
+    const ax=line.pts[j*2],az=line.pts[j*2+1],len=line.s[j+1]-line.s[j]
+    const ux=(line.pts[j*2+2]-ax)/(len||1),uz=(line.pts[j*2+3]-az)/(len||1)
+    const at=line.s[j]+max(0,min(len,(tx-ax)*ux+(tz-az)*uz+(random()-.5)*20))
+    const [px,pz,yaw]=pointAt(line,at,side)
+    if(hypot(px-x,pz-z)>REACH)return null
+    if(walls){
+      const [cx,cz]=collide(walls,px,pz,0,0,.35)
+      if(hypot(cx-px,cz-pz)>.02)return null
+    }
+    // Not on a carriageway: some roads are wider than their class width.
+    const [,,,,gap,width]=nearestRoad(town,px,pz)
+    return gap<width/2+.8?null:{line,at,x:px,z:pz,yaw}
+  }
+  function spawn(p,x,z,walls,far){
     for(let tries=0;tries<12;tries++){
-      const a=random()*Math.PI*2,r=far?REACH*(.55+.4*random()):REACH*random()
-      const key=floor((x+Math.cos(a)*r)/CELL)+','+floor((z+Math.sin(a)*r)/CELL)
-      const list=paths.grid.get(key)
-      if(!list)continue
-      const [line,j]=list[floor(random()*list.length)]
-      // A point on the segment near the target spot.
-      const ax=line.pts[j*2],az=line.pts[j*2+1],len=line.s[j+1]-line.s[j]
-      const ux=(line.pts[j*2+2]-ax)/(len||1),uz=(line.pts[j*2+3]-az)/(len||1)
-      const tx=x+Math.cos(a)*r,tz=z+Math.sin(a)*r
-      const along=max(0,min(len,(tx-ax)*ux+(tz-az)*uz+(random()-.5)*20))
-      const at=line.s[j]+along,[px,pz]=pointAt(line,at)
-      if(hypot(px-x,pz-z)>REACH)continue
-      if(walls){
-        const [cx,cz]=collide(walls,px,pz,0,0,.35)
-        if(hypot(cx-px,cz-pz)>.02)continue
-      }
-      // Not on a carriageway: some roads are wider than their class width.
-      const [,,,,gap,width]=nearestRoad(town,px,pz)
-      if(gap<width/2+.8)continue
-      Object.assign(person,{line,at,dir:random()<.5?1:-1,x:px,z:pz,yaw:0,phase:random()*6.3,
-        pace:random()<.16?0:1.05+random()*.55,look:outfit(random),stuck:0,y:undefined})
+      const side=(random()-.35)*1.7,place=spot(x,z,walls,far,side)
+      if(!place)continue
+      const kind=p.kind,dir=random()<.5?1:-1
+      const pace=kind.walk.stride/kind.walk.seconds*(.86+random()*.26)
+      Object.assign(p,place,{side,dir,pace,go:pace,heading:0,phase:random(),scale:.95+random()*.09,
+        look:outfit(random,kind.id==='uncle'||kind.id==='auntie'),stuck:0,y:undefined,rest:0,until:clock+8+random()*50,idle:kind.idle,mate:null})
+      p.yaw=p.heading=dir>0?place.yaw:place.yaw+Math.PI
       return true
     }
     return false
+  }
+  // Two people who stop to talk stand face to face, a step apart.
+  function chat(p,other,walls){
+    const a=random()*Math.PI*2,x=p.x+Math.sin(a)*.95,z=p.z-Math.cos(a)*.95
+    if(walls){const [cx,cz]=collide(walls,x,z,0,0,.35);if(hypot(cx-x,cz-z)>.02)return}
+    Object.assign(other,{line:p.line,at:p.at,side:p.side,dir:-p.dir,x,z,y:p.y,stuck:0,phase:random(),scale:.95+random()*.09,
+      look:outfit(random,other.kind.id==='uncle'||other.kind.id==='auntie'),pace:p.pace,ready:true,mate:p})
+    p.mate=other;p.go=other.go=0;p.rest=other.rest=1
+    p.heading=p.yaw=a;other.heading=other.yaw=a+Math.PI
+    p.idle=p.kind.clips.talk||p.idle;other.idle=other.kind.clips.listen||other.idle
+    p.until=other.until=clock+25+random()*50
   }
   return {
     get count(){return people.length},
     // Pedestrians as [x, z] for the player's collisions and sound.
     get people(){return people},
+    get cast(){return cast},
     // Rebuild for a new town or a new crowd size.
-    reset(d,size){
-      if(mesh){for(const m of mesh)m.dispose();mesh=null}
-      people=[];town=d;paths=size?pavements(d):null
-      if(!size)return
-      mesh=[0,1,2,3].map(style=>crowdMesh(scene,Math.ceil(size/4)+1,style))
-      for(let i=0;i<size;i++)people.push({ready:false,style:i%4})
+    reset(d,n){
+      cast?.dispose();cast=null
+      people=[];town=d;size=n;paths=n?pavements(d):null
     },
-    hide(){for(const m of mesh||[])m.finish(0)},
-    // `floors` gives the pavement height so feet rest on the kerb, not the road.
-    update(dt,player,walls,floors){
-      if(!mesh)return false
-      const used=[0,0,0,0]
-      for(const p of people){
+    // `floors` gives the pavement height so feet rest on the kerb, not the
+    // road. `eye` is the camera, `detail` how far the finer bodies are used.
+    update(dt,player,walls,floors,eye,detail){
+      if(!size||!peopleReady())return false
+      if(!cast){
+        cast=troupe(scene,shadows,size)
+        for(let i=0;i<size;i++)people.push({ready:false,kind:cast.kinds[i*5%cast.kinds.length]})
+      }
+      clock+=dt
+      cast.begin(eye,detail)
+      for(const [i,p] of people.entries()){
         if(!p.ready||hypot(p.x-player.x,p.z-player.z)>REACH*1.1){
+          if(p.mate){p.mate.mate=null;p.mate.go=p.mate.pace;p.mate=null}
           p.ready=spawn(p,player.x,player.z,walls,p.ready)
           if(!p.ready)continue
+          const other=people[i+1]
+          if(other&&!other.ready&&i%7===2)chat(p,other,walls)
         }
-        if(p.pace){
-          const step=p.pace*dt*p.dir
-          let at=p.at+step
+        // Stop for a while now and then, and walk on afterwards.
+        if(clock>p.until){
+          const stop=p.go>0
+          p.go=stop?0:p.pace;p.until=clock+(stop?6+random()*22:20+random()*70);p.idle=p.kind.idle
+          if(p.mate){p.mate.mate=null;p.mate=null}
+        }
+        p.rest+=((p.go?0:1)-p.rest)*min(1,dt*3.5)
+        const speed=p.pace*(1-p.rest)
+        if(speed>.03){
+          let at=p.at+speed*dt*p.dir
           if(at<0||at>p.line.length){p.dir=-p.dir;at=max(0,min(p.line.length,at))}
-          let [x,z,yaw]=pointAt(p.line,at)
+          let [x,z,yaw]=pointAt(p.line,at,p.side)
           // Make room for the player: step sideways out of the way.
           const ox=x-player.x,oz=z-player.z,gap=hypot(ox,oz),room=player.r+.55
           if(gap<room&&gap>.01){x+=ox/gap*(room-gap);z+=oz/gap*(room-gap)}
@@ -117,18 +151,19 @@ export function crowd(scene){
             p.dir=-p.dir
             if(++p.stuck>4)p.ready=false
           }else{
-            p.at=at;p.x=x;p.z=z;p.yaw=p.dir>0?yaw:yaw+Math.PI;p.stuck=0
-            p.phase=stepPhase(p.phase,p.pace,dt)
+            p.at=at;p.x=x;p.z=z;p.heading=p.dir>0?yaw:yaw+Math.PI;p.stuck=0
+            p.phase+=cycles(p.kind.walk,speed,p.scale,dt)
           }
-        }else{
-          // Standing still, turning slowly to look around.
-          p.yaw+=Math.sin(p.phase+=dt*.4)*dt*.3
         }
-        const m=mesh[p.style],i=used[p.style]++
-        if(floors&&(p.pace||p.y===undefined))p.y=floorAt(floors,p.x,p.z,2.2,p.y??.65)
-        m.place(i,p.x,p.z,p.yaw,p.phase,p.pace?1:0,runAmount(p.pace),p.look,p.y??.65)
+        p.yaw+=atan2(Math.sin(p.heading-p.yaw),Math.cos(p.heading-p.yaw))*min(1,dt*5)
+        if(floors&&(speed>.03||p.y===undefined)){
+          const y=floorAt(floors,p.x,p.z,2.2,p.y??.65)
+          p.y=p.y===undefined?y:p.y+(y-p.y)*min(1,dt*10)
+        }
+        const breath=(clock/p.idle.seconds+i*.37)
+        cast.add(p.kind.index,p.x,p.y??.65,p.z,p.yaw,p.scale,p.look,rowAt(p.kind.walk,p.phase),rowAt(p.idle,breath),p.rest)
       }
-      mesh.forEach((m,k)=>m.finish(used[k]))
+      cast.finish()
       return true
     },
     // How many people are within `r` metres, for the crowd sound.

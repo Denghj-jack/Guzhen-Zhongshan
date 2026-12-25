@@ -32,6 +32,9 @@ import {walker} from './street.js'
 import {crowd as makeCrowd} from './crowd.js'
 import {streetSound,rainField} from './ambience.js'
 import {QUALITY,chooseQuality} from './quality.js'
+import {loadPeople} from './people.js'
+import {movingShadows} from './shadows.js'
+import {film} from './film.js'
 const $=id=>document.getElementById(id),{cos,sin,PI,max,min,abs,round,hypot}=Math
 document.querySelectorAll('i[data-ic]').forEach(el=>el.outerHTML=icon(el.dataset.ic))
 // The offline page embeds the gzipped scene as base64 (PACK). The online page
@@ -78,6 +81,7 @@ const sky=new T.HemisphereLight(0xeaf6ff,0xe3d4cb,1.62),sun=new T.DirectionalLig
 scene.add(sky,sun,sun.target)
 sun.castShadow=QUALITY[quality].shadow>0;sun.shadow.mapSize.setScalar(QUALITY[quality].shadow||2048);sun.shadow.bias=-.00014;sun.shadow.normalBias=.55;sun.shadow.radius=2
 const V=T.Vector3,v=new V(),sph=new T.Spherical(),focus=controls.target
+const shadows=movingShadows(r,scene,sun,cam),picture=film(r,sun)
 let lastShadow=new V(100000,0,0),shadowSpan=0
 function skyPosition(force=false){
   const dist=cam.position.distanceTo(focus)
@@ -169,7 +173,9 @@ function install(){
   city.add(dots)
   if(d.year>=2025)signs(city)
   signals=d.year>=2025?trafficLights(city,d,signalData.junctions):null
+  for(const m of traffic?.casters||[])shadows.remove(m)
   traffic=d.year>=2025?createTraffic(city,d,mobile,signals?.groups):null
+  for(const m of traffic?.casters||[])shadows.add(m)
   loadedYear=d.year
   if(walk?.active){crowd.reset(d,QUALITY[quality].crowd);walk.rebuilt()}
 }
@@ -226,6 +232,21 @@ function shade(u){
   skyPosition(true)
   needs=true;updateMini()
 }
+// Air and light for the street picture (film.js), from the time and weather.
+const air={hazeColour:new T.Color(),sunColour:new T.Color(),horizon:new T.Color(),zenith:new T.Color(),shadeTint:new T.Color(),
+  hazeAmount:0,hazeHeight:60,wet:0,rain:0,gloss:0,exposure:1,bloom:.4,night:0,shafts:true}
+function streetLook(){
+  const u=dusk,wet=weather==='rain'?1:0,mist=weather==='fog'?1:0
+  air.hazeColour.copy(haze);air.horizon.copy(dome.material.uniforms.horizon.value);air.zenith.copy(bg)
+  air.sunColour.copy(sun.color).multiplyScalar(sun.intensity*.5*(1-u*.8))
+  air.shadeTint.set(.30,.33,.40)
+  air.hazeAmount=.0011+.0006*sin(u*PI)+wet*.0035+mist*.017
+  air.hazeHeight=60+mist*20
+  air.wet=wet;air.rain=wet;air.gloss=.10
+  air.exposure=1.15+u*.55;air.bloom=.35+u*.35;air.night=u
+  air.shafts=!wet&&!mist&&u<.75
+  return air
+}
 function lighting(b){duskRun=null;shade(b?1:0)}
 // Dusk: from golden hour to night in about fifty seconds.
 function startDusk(){duskRun={t0:performance.now(),from:.3,ms:50000};shade(.3)}
@@ -277,18 +298,21 @@ const walls=complete=>{
   if(complete&&!wallReady)wallReady=wallBuild.step()
   return wallBuild.cells
 }
-const crowd=makeCrowd(scene),sound=streetSound()
+const crowd=makeCrowd(scene,shadows),sound=streetSound()
 let rain=null
-const walk=walker({stage,cam,controls,scene,mobile,town:()=>d,walls,
+const walk=walker({stage,cam,controls,scene,mobile,shadows,town:()=>d,walls,
   floors:()=>wallReady?wallBuild.floors:wallPrev?.floors||null,ready:()=>wallReady||!!wallPrev,
   others:()=>traffic?.nearby||[],
   step:(kind,amount)=>kind==='foot'?sound.foot(amount):sound.hit(amount),
   redraw:()=>{needs=true},exit:()=>leaveWalk()})
+// The bodies are fetched the first time somebody walks or drives.
+const meetPeople=()=>loadPeople(PEOPLE,()=>{needs=true}).catch(e=>console.warn(e))
 function startWalk(driving=false){
   if(aerial)return
   cancel();clearSelection();view('')
   if(document.body.classList.contains('clean'))clean()
   const p=pose()
+  meetPeople()
   crowd.reset(d,QUALITY[quality].crowd)
   walk.open(p.x,p.z,-p.yaw,driving===true);skyPosition(true)
   sound.start();syncStreetHud()
@@ -361,10 +385,12 @@ function watchSpeed(t){
   if(t-frameStart<5000)return
   const fps=frames*1000/(t-frameStart)
   frameStart=t;frames=0
-  if(fps<24&&quality!=='low'&&!autoLowered){autoLowered=quality==='mid';setQuality(quality==='high'?'mid':'low',true)}
+  // A level asked for in the address stays as asked.
+  if(fps<24&&quality!=='low'&&!autoLowered&&!QUALITY[endpoint.get('quality')]){autoLowered=quality==='mid';setQuality(quality==='high'?'mid':'low',true)}
 }
 let autoLowered=false
 $('stroll').onclick=()=>startWalk()
+$('stroll').onpointerenter=meetPeople
 const easing=t=>t*t*(3-2*t)
 function fly(to,ms=1150){
   let from=pose(),dy=to.yaw-from.yaw
@@ -977,11 +1003,13 @@ function loop(t){
   }
   if(walk.active){
     walls(false)
-    if(!wallReady){wallReady=wallBuild.step(wallPrev?8:14);if(wallReady)wallPrev=null}
+    // Slow machines get a longer slice, in step with their frame time.
+    if(!wallReady){wallReady=wallBuild.step(max(wallPrev?8:14,dt*400));if(wallReady)wallPrev=null}
     if(walk.update(dt))needs=true
     if(traffic)traffic.player=walk.blockers
     const [x,z]=walk.position
-    if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null,wallReady?wallBuild.floors:wallPrev?.floors||null))needs=true
+    if(crowd.update(dt,{x,z,r:walk.mode==='car'?1.4:.5},wallReady?wallBuild.cells:wallPrev?.cells||null,wallReady?wallBuild.floors:wallPrev?.floors||null,
+      cam.position,QUALITY[quality].near))needs=true
     listen();watchSpeed(t)
   }else frameStart=0
   if(rain){rain.update(t,cam,walk.active||avenue.active||pose().dist<600?1:0);needs=true}
@@ -1019,7 +1047,15 @@ function loop(t){
   if(!aerial&&closeUp&&!flight&&closeUp(focus,p.dist))r.shadowMap.needsUpdate=true
   skyPosition()
   reflect(avenue.keyName==='villa',night,materials.water)
-  r.render(scene,cam);if(needsUI&&!avenue.active)walk.active?updateMini():updatePins(p)
+  shadows.frame(low,r.shadowMap.needsUpdate)
+  if(low){
+    // The street picture has its own haze.
+    scene.fog.near=1e5;scene.fog.far=1e6
+    picture.render(scene,cam,quality,streetLook(),t*.001%3600)
+  }else{
+    picture.rest();r.setRenderTarget(null);r.render(scene,cam)
+  }
+  if(needsUI&&!avenue.active)walk.active?updateMini():updatePins(p)
   needs=false;lastDraw=t;$('splash').hidden=true
 }
 requestAnimationFrame(loop)

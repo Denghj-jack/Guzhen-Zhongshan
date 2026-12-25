@@ -11,20 +11,25 @@
 //   redraw()          ask for a frame
 //   exit()            leave street level
 //   step(kind,amount) sound cues: 'foot' for each footstep, 'hit' for a crash
+//   shadows           moving shadow casters (shadows.js)
+//   posts             [x, z, r] of trees and lamps in the way
 import * as T from 'three'
 import {EYE,RADIUS,WALK,RUN,collide,clearance,nearestRoad,floorAt} from './walk.js'
-import {crowdMesh,stepPhase,runAmount} from './person.js'
+import {troupe,heroLook,peopleReady,rowAt} from './people.js'
 import {car as carState,carModel} from './drive.js'
 const {abs,min,max,hypot,sin,cos,atan2,PI}=Math
-const LOOK=[0x23303d,0x2e4560,0xe2b08a,0x1a1410,1]
+// How much of the pace is running: 0 at a walk, 1 at full speed.
+const runAmount=speed=>max(0,min(1,(speed-2)/2.6))
+const turnTo=(from,to)=>atan2(sin(to-from),cos(to-from))
 
-export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,redraw,exit,mobile,step}){
+export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,redraw,exit,mobile,step,shadows,posts=()=>[]}){
   const el=id=>document.getElementById(id)
   const keys=new Set(),pointers=new Map(),stick={x:0,z:0,id:null}
-  const avatar=crowdMesh(scene,1,0),body=carModel(scene),drive=carState()
+  let avatar=null
+  const body=carModel(scene),drive=carState()
   // Third person by default, so the walker and the car are in view.
   const views={foot:true,car:true}
-  let active=false,x=0,z=0,y=.65,eyeY=.65,yaw=0,pitch=-.04,fov=68,phase=0,pace=0
+  let active=false,x=0,z=0,y=.65,eyeY=.65,yaw=0,pitch=-.04,fov=58,phase=0,pace=0,facing=0,clock=0,reach=3.1
   let place='',checked=0,mode='foot',parked=false,settled=false,look=0,chase=0,roadCheck=0,wantCar=false
   const eye=new T.Vector3(),dir=new T.Vector3()
   const pick=(foot,car)=>mode==='car'?car:foot
@@ -50,23 +55,39 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
       drive.pose(body);body.visible=views.car
     }else{
       eyeY+=(y-eyeY)*(dt?min(1,dt*9):1)
-      const bob=pace?abs(sin(phase))*.03*(1+runAmount(pace)):0
-      eye.set(x,eyeY+EYE+bob,z)
+      const run=runAmount(pace),bob=abs(sin(phase*PI*2))*min(1,pace)
+      eye.set(x,eyeY+EYE+(views.foot?0:bob*(.025+.03*run)),z)
       dir.set(sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch))
       if(views[mode]){
-        // Over the shoulder, pulled in when a wall is behind the walker.
-        const back=3.6,bx=x-sin(yaw)*back,bz=z+cos(yaw)*back
-        const room=clearance(walls(false),x,z,bx,bz)*back-.35
-        const dist=max(.8,min(back,room))
-        eye.set(x-sin(yaw)*dist+cos(yaw)*.45,eyeY+2.05+max(0,-pitch)*1.5,z+cos(yaw)*dist+sin(yaw)*.45)
-        dir.y=min(dir.y,.2)-.14
+        // Orbit a point beside the walker's shoulder. The camera comes closer
+        // when a wall or the ground is in the way, and drops back in a run.
+        const want=3.1+.7*run,side=.42
+        const px=x+cos(yaw)*side,pz=z+sin(yaw)*side,py=eyeY+1.5
+        const room=clearance(walls(false),x,z,px-dir.x*want,pz-dir.z*want)*want-.3
+        let dist=max(.7,min(want,room))
+        if(dir.y>0)dist=min(dist,1.25/max(.01,dir.y))
+        reach+=(dist-reach)*(dt&&dist>reach?min(1,dt*3):1)
+        eye.set(px-dir.x*reach,py-dir.y*reach+bob*.012,pz-dir.z*reach)
       }
       controls.target.copy(eye).addScaledVector(dir,views.foot?6:4)
-      avatar.place(0,x,z,yaw,phase,min(1,pace/WALK),runAmount(pace),LOOK,y)
-      avatar.finish(views.foot?1:0)
     }
     cam.position.copy(eye)
     cam.lookAt(controls.target);cam.fov=mode==='car'&&views.car?min(80,fov+abs(drive.v)*.4):fov;cam.updateProjectionMatrix()
+  }
+  // Draw the walker: standing, walking and running are motion capture, blended
+  // by pace and kept in step.
+  function figure(dt){
+    if(!avatar&&peopleReady())avatar=troupe(scene,shadows,1,['hero'])
+    if(!avatar)return
+    clock+=dt
+    const {index,walk,run,idle}=avatar.kinds[0],quick=runAmount(pace),slow=min(1,pace/.9)
+    avatar.begin(cam.position)
+    if(active&&mode==='foot'&&views.foot){
+      const still=rowAt(idle,clock/idle.seconds)
+      if(quick>0)avatar.add(index,x,y,z,facing,1,heroLook,rowAt(walk,phase),rowAt(run,phase),quick)
+      else avatar.add(index,x,y,z,facing,1,heroLook,rowAt(walk,phase),still,1-slow)
+    }
+    avatar.finish()
   }
   function label(force=false){
     const now=performance.now()
@@ -83,11 +104,12 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
   function settle(){
     const d=town(),[rx,rz,along,,,width]=nearestRoad(d,x,z)
     const cells=walls(false),f=floors()
-    for(const side of [width/2+1.6,width/2+.9,max(0,width/2-1.2)]){
+    const trees=posts()
+    for(const side of [width/2+1.6,width/2+3.4,width/2+.9,max(0,width/2-1.2)]){
       for(const s of [1,-1]){
         const px=rx+cos(along)*side*s,pz=rz+sin(along)*side*s
         const [cx,cz]=collide(cells,px,pz,0,0,RADIUS+.1)
-        if(hypot(cx-px,cz-pz)<.01){x=px;z=pz;y=eyeY=f?floorAt(f,x,z,2.2,.65):.65;return}
+        if(hypot(cx-px,cz-pz)<.01&&!trees.some(([u,v,r])=>hypot(u-px,v-pz)<r+1.2)){x=px;z=pz;y=eyeY=f?floorAt(f,x,z,2.2,.65):.65;return}
       }
     }
   }
@@ -101,7 +123,8 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
     const run=keys.has('shift')||hypot(stick.x,stick.z)>.92
     const target=amount?(run?RUN:WALK)*amount:0
     pace+=(target-pace)*min(1,dt*(target>pace?5:8))
-    if(pace<.05&&!amount){pace=0;return turn!==0||abs(eyeY-y)>.005}
+    if(amount)facing+=turnTo(facing,yaw+atan2(sx,fx))*min(1,dt*9)
+    if(pace<.05&&!amount){pace=0;return true}
     const n=hypot(fx,sx)||1,speed=pace*dt
     const dx=(sin(yaw)*fx+cos(yaw)*sx)/n*speed,dz=(-cos(yaw)*fx+sin(yaw)*sx)/n*speed
     let [nx,nz]=collide(walls(true),x,z,dx,dz)
@@ -110,13 +133,18 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
       const ex=nx-(ox+odx*k),ez=nz-(oz+odz*k),dd=hypot(ex,ez)
       if(dd<RADIUS+.95&&dd>1e-4){nx+=ex/dd*(RADIUS+.95-dd);nz+=ez/dd*(RADIUS+.95-dd)}
     }
+    for(const [ox,oz,r] of posts()){
+      const ex=nx-ox,ez=nz-oz,dd=hypot(ex,ez)
+      if(dd<RADIUS+r&&dd>1e-4){nx+=ex/dd*(RADIUS+r-dd);nz+=ez/dd*(RADIUS+r-dd)}
+    }
     // Step up kerbs and plinths up to 45 cm; anything higher is a wall.
     const f=floors(),ground=f?floorAt(f,nx,nz,y+.45,null):y
     if(ground===null){return true}
     x=nx;z=nz;y=ground
-    const before=Math.floor(phase/PI)
-    phase=stepPhase(phase,pace,dt)
-    if(Math.floor(phase/PI)!==before)step?.('foot',runAmount(pace))
+    // One cycle is two steps; feet land at the half and the whole.
+    const before=Math.floor(phase*2),gait=avatar?.kinds[0],quick=runAmount(pace)
+    phase+=dt*pace/(gait?gait.walk.stride+(gait.run.stride-gait.walk.stride)*quick:1.45+1.25*quick)
+    if(Math.floor(phase*2)!==before)step?.('foot',quick)
     label()
     return true
   }
@@ -143,9 +171,10 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
   function update(dt){
     if(!active)return false
     if(!ready()){label();return false}
-    if(!settled){settled=true;if(mode==='foot')settle();label(true);camera();return true}
+    if(!settled){settled=true;if(mode==='foot')settle();label(true);camera();figure(0);return true}
     const moved=mode==='car'?inCar(dt):onFoot(dt)
     if(moved)camera(dt)
+    figure(dt)
     return moved||mode==='car'
   }
   // Get in: use the parked car if it is close, otherwise bring one to the
@@ -160,12 +189,12 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
         const px=rx+cos(facing)*side,pz=rz+sin(facing)*side
         drive.place(px,pz,facing,f?floorAt(f,px,pz,2.2,.69):.69)
       }
-      mode='car';parked=false;chase=drive.yaw;look=0;pitch=-.04;avatar.finish(0)
+      mode='car';parked=false;chase=drive.yaw;look=0;pitch=-.04;figure(0)
     }else{
       if(abs(drive.v)>3)return
       const lx=-cos(drive.yaw),lz=-sin(drive.yaw)
       ;[x,z]=collide(walls(true),drive.x+lx*2,drive.z+lz*2,0,0)
-      yaw=drive.yaw;y=eyeY=floorAt(floors(),x,z,drive.y+.6,drive.y);pace=0
+      yaw=facing=drive.yaw;y=eyeY=floorAt(floors(),x,z,drive.y+.6,drive.y);pace=0
       mode='foot';parked=true;drive.v=0
     }
     document.body.classList.toggle('driving',mode==='car')
@@ -234,7 +263,7 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
       yaw=turn(along)<=turn(along+PI)?along:along+PI
       const side=max(0,width/2-1.2)
       x=rx+cos(yaw)*side;z=rz+sin(yaw)*side;y=eyeY=.65
-      active=true;settled=false;pitch=-.04;pace=0;controls.enabled=false
+      active=true;settled=false;pitch=-.04;pace=0;facing=yaw;controls.enabled=false
       if(mode==='car'){mode='foot';document.body.classList.remove('driving');el('walkDrive').textContent='开车'}
       parked=false;body.visible=false;viewLabel()
       document.body.classList.add('onWalk')
@@ -243,7 +272,7 @@ export function walker({stage,cam,controls,scene,town,walls,floors,ready,others,
     },
     close(){
       if(!active)return
-      active=false;keys.clear();pointers.clear();stick.x=stick.z=0;avatar.finish(0);body.visible=false
+      active=false;keys.clear();pointers.clear();stick.x=stick.z=0;figure(0);body.visible=false
       mode='foot';parked=false;wantCar=false
       document.body.classList.remove('onWalk','driving')
       el('walkDrive').textContent='开车'
